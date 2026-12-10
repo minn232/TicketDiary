@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.database import AsyncSessionLocal
 from app.models.concert import Concert, EventType
 from app.models.social import ArtistFollow, NewsFeed
 from app.services.artist_matching import get_known_artist_names, normalize_artist_names
@@ -1027,3 +1028,31 @@ async def refresh_ticketing_links(concert: Concert) -> bool:
     concert.ticketing_links = new_links
     concert.kopis_detail_synced_at = datetime.now(timezone.utc)
     return True
+
+
+# 자정 배치: 진행예정 FESTIVAL 공연의 예매링크만 갱신. 원래 라인업 재확인 크롤링에 포함돼 있었는데
+# 크롤링을 끄면서 분리함. 한 건이 실패해도 나머지는 진행하도록 건별로 세션을 열고 커밋
+async def refresh_festival_ticketing_links() -> int:
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(Concert.id).where(
+                Concert.event_type == EventType.FESTIVAL.value,
+                Concert.end_date > datetime.now(timezone.utc),
+            )
+        )
+        concert_ids = result.scalars().all()
+
+    updated = 0
+    for concert_id in concert_ids:
+        try:
+            async with AsyncSessionLocal() as db:
+                concert = await db.get(Concert, concert_id)
+                if concert is None:
+                    continue
+                if await refresh_ticketing_links(concert):
+                    updated += 1
+                await db.commit()
+        except Exception:
+            logger.exception(f"페스티벌 예매링크 갱신 실패: {concert_id}")
+    logger.info(f"페스티벌 예매링크 갱신 완료: 대상 {len(concert_ids)}건, 변경 {updated}건")
+    return updated

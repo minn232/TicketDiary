@@ -8,7 +8,7 @@ from app.core.database import AsyncSessionLocal
 from app.services.notification import cleanup_old_notifications, process_pending_notifications
 from app.services.refresh_token import cleanup_refresh_tokens
 from app.services.connection import cleanup_nearby_records
-from app.services.kopis import sync_daily_concerts
+from app.services.kopis import refresh_festival_ticketing_links, sync_daily_concerts
 from app.services.artist_genre import sync_musicbrainz_genres
 from app.services.artist_normalization import normalize_pending_artists
 from app.services.crawler import (
@@ -210,6 +210,13 @@ async def _run_crawl_group() -> None:
         logger.exception("페스티벌 라인업 재확인 오류")
 
 
+async def _run_festival_link_refresh() -> None:
+    try:
+        await refresh_festival_ticketing_links()
+    except Exception:
+        logger.exception("페스티벌 예매링크 갱신 오류")
+
+
 async def _run_similarity_sync() -> None:
     try:
         await sync_artist_similarities()
@@ -247,11 +254,13 @@ async def _run_preview_warmup() -> None:
 # 정규화 소요 시간(MusicBrainz 초당 1건 제한)이 큐 크기에 따라 들쭉날쭉해 고정 시각 대신 한 job으로 이음.
 # 정규화가 실패해도 warmup은 돌아야 해서 각각 따로 감쌈
 async def _run_musicbrainz_normalize_then_warmup() -> None:
-    try:
-        stats = await normalize_pending_artists()
-        logger.info(f"MusicBrainz 아티스트 정규화 배치 완료: {stats}")
-    except Exception:
-        logger.exception("MusicBrainz 아티스트 정규화 배치 오류")
+    # 정규화는 잠시 끔 - LLM 없이는 KOPIS 출연진(본명 위주)이 입력이라 노이즈가 큼. 남은 pending도
+    # KOPIS 원본을 보강해 넣으므로 배치 자체를 안 돌림
+    # try:
+    #     stats = await normalize_pending_artists()
+    #     logger.info(f"MusicBrainz 아티스트 정규화 배치 완료: {stats}")
+    # except Exception:
+    #     logger.exception("MusicBrainz 아티스트 정규화 배치 오류")
     await _run_preview_warmup()
 
 
@@ -280,40 +289,37 @@ def start_scheduler() -> None:
     scheduler.add_job(
         _run_notification_cleanup, "cron", hour=20, minute=50, id="notification_cleanup", max_instances=1
     )
-    # 크롤 배치 2종(서버에서 9/12부터 정지 중 - LLM 배치 반영 끝난 뒤에만 주석 해제할 것):
-    # 찜한 공연 중 아직 ticketing_date 못 얻은 것들 크롤링 재시도 + event_type=FESTIVAL 공연들의
-    # 라인업(출연진) 변경 여부 재확인을 이어서 실행 (KST 00:15)
-    scheduler.add_job(_run_crawl_group, "cron", hour=15, minute=15, id="crawl_group", max_instances=1)
+    # 크롤 배치(크롤링 재시도 + 페스티벌 라인업 재확인)는 스크린샷이 LLM 입력 전용이라 LLM과 함께 끔
+    # scheduler.add_job(_run_crawl_group, "cron", hour=15, minute=15, id="crawl_group", max_instances=1)
+    # 페스티벌 공연의 KOPIS 예매링크 갱신 (KST 00:15)
+    scheduler.add_job(
+        _run_festival_link_refresh, "cron", hour=15, minute=15, id="festival_link_refresh", max_instances=1
+    )
     # 신규 아티스트 ListenBrainz 유사 아티스트 캐싱 (KST 00:20)
     scheduler.add_job(_run_similarity_sync, "cron", hour=15, minute=20, id="similarity_sync", max_instances=1)
     # scheduler.add_job(_run_lastfm_sync, "cron", hour=15, minute=20, id="lastfm_sync", max_instances=1)
     # 콘서트 종료 후 14일간, 아직 안 채워진 실제 셋리스트를 매일 자동 재시도 (KST 00:40)
     scheduler.add_job(_run_real_setlist_backfill, "cron", hour=15, minute=40, id="real_setlist_backfill", max_instances=1)
-    # LLM 배치 시도: pod 시작 -> llm_server 준비 대기 -> 크롤/아티스트/블로그 전송 (KST 03:00 = UTC 18:00).
-    # 00시대 배치(크롤 재시도/라인업 재확인 등)가 만든 새 스크린샷이 같은 날 바로 전송되는 시각.
-    # RUNPOD_API_KEY/RUNPOD_POD_ID 미설정이면 start_pod_and_launch_services()가 알아서 아무것도 안 함
-    scheduler.add_job(_run_llm_attempt, "cron", hour=18, minute=0, id="llm_attempt", max_instances=1)
-    # 정확한 건수 매칭(웹훅에서 즉시 정지)이 못 잡는 경우를 위한 유휴시간 안전망 - 3분 간격 확인
-    # (KST 03:00~04:57). 전송이 끝난 뒤(all_sent_at)에만 판정하므로 콜드스타트 중 오판은 없음
-    scheduler.add_job(
-        _run_llm_idle_check, "cron", hour="18-19", minute="*/3", id="llm_idle_check", max_instances=1
-    )
-    # 03시 시도가 실패했을 때만 도는 재시도 (KST 07:00 = UTC 22:00). 03시에 전송이 끝났으면 건너뜀.
-    # 유휴 체크(KST 07:00~08:57)와 정지(KST 09:00 안전망, 10:00 백업)도 같이 둠
-    scheduler.add_job(_run_llm_retry, "cron", hour=22, minute=0, id="llm_retry", max_instances=1)
-    scheduler.add_job(
-        _run_llm_idle_check, "cron", hour="22-23", minute="*/3", id="llm_idle_check_retry", max_instances=1
-    )
-    scheduler.add_job(_run_pod_stop, "cron", hour=0, minute=0, id="pod_stop_retry", max_instances=1)
-    scheduler.add_job(_run_pod_stop, "cron", hour=1, minute=0, id="pod_stop_retry_backup", max_instances=1)
-    # 안전망 정지 (KST 05:00 = UTC 20:00)
-    scheduler.add_job(_run_pod_stop, "cron", hour=20, minute=0, id="pod_stop", max_instances=1)
-    # stop 실패(네트워크 오류 등) 대비 백업 - GPU가 켜진 채 방치되는 비용 누수를 막는 게
-    # 목적이라 이미 꺼져있어도 다시 호출하는 게 안전함 (KST 06:00 = UTC 21:00)
-    scheduler.add_job(_run_pod_stop, "cron", hour=21, minute=0, id="pod_stop_backup", max_instances=1)
-    # 웹훅들이 쌓아둔 아티스트 정규화 큐(pending)를 MusicBrainz로 확인한 뒤, 이어서 티켓 있는
-    # 공연 아티스트의 iTunes 미리듣기 곡 목록을 미리 캐시(첫 재생 지연 방지) - pod_stop 직후로 잡아
-    # 콜백이 다 들어온 뒤에 처리되게 함 (KST 05:10 = UTC 20:10)
+    # LLM 배치는 GPU 유지 비용 때문에 끔. 다시 켜려면 아래 job들(시도·재시도·유휴 체크·pod 정지)을
+    # 한꺼번에 해제해야 함 - 시도만 켜면 pod이 안 꺼지고 계속 과금될 수 있음
+    # LLM 배치 시도: pod 시작 -> llm_server 준비 대기 -> 크롤/아티스트/블로그 전송 (KST 03:00 = UTC 18:00)
+    # scheduler.add_job(_run_llm_attempt, "cron", hour=18, minute=0, id="llm_attempt", max_instances=1)
+    # 유휴시간 안전망 - 3분 간격 확인 (KST 03:00~04:57)
+    # scheduler.add_job(
+    #     _run_llm_idle_check, "cron", hour="18-19", minute="*/3", id="llm_idle_check", max_instances=1
+    # )
+    # 03시 시도가 실패했을 때만 도는 재시도 (KST 07:00)와 그 유휴 체크·정지 (KST 09:00, 10:00)
+    # scheduler.add_job(_run_llm_retry, "cron", hour=22, minute=0, id="llm_retry", max_instances=1)
+    # scheduler.add_job(
+    #     _run_llm_idle_check, "cron", hour="22-23", minute="*/3", id="llm_idle_check_retry", max_instances=1
+    # )
+    # scheduler.add_job(_run_pod_stop, "cron", hour=0, minute=0, id="pod_stop_retry", max_instances=1)
+    # scheduler.add_job(_run_pod_stop, "cron", hour=1, minute=0, id="pod_stop_retry_backup", max_instances=1)
+    # 안전망 정지와 백업 (KST 05:00, 06:00)
+    # scheduler.add_job(_run_pod_stop, "cron", hour=20, minute=0, id="pod_stop", max_instances=1)
+    # scheduler.add_job(_run_pod_stop, "cron", hour=21, minute=0, id="pod_stop_backup", max_instances=1)
+    # 아티스트 정규화 큐(pending)를 MusicBrainz로 확인한 뒤, 이어서 티켓 있는 공연 아티스트의
+    # iTunes 미리듣기 곡 목록을 미리 캐시(첫 재생 지연 방지) (KST 05:10 = UTC 20:10)
     scheduler.add_job(
         _run_musicbrainz_normalize_then_warmup, "cron", hour=20, minute=10, id="musicbrainz_normalize", max_instances=1
     )

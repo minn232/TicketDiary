@@ -918,3 +918,42 @@ async def test_refresh_ticketing_links_api_failure_keeps_existing():
 
     assert changed is False
     assert concert.ticketing_links == {"INTERPARK": "https://tickets.interpark.com/goods/KEEP_ME"}
+
+
+# 진행예정 FESTIVAL 공연만 예매링크를 갱신해 저장하는지 테스트
+@pytest.mark.asyncio
+async def test_refresh_festival_ticketing_links():
+    now = datetime.now(timezone.utc)
+    prefix = f"PF_LINK_{uuid.uuid4().hex[:8]}"
+    targets = {
+        f"{prefix}_fest": ("FESTIVAL", now + timedelta(days=30)),
+        f"{prefix}_ended": ("FESTIVAL", now - timedelta(days=30)),
+        f"{prefix}_solo": ("SOLO", now + timedelta(days=30)),
+    }
+    async with AsyncSessionLocal() as db:
+        for kopis_id, (event_type, end_date) in targets.items():
+            db.add(Concert(kopis_id=kopis_id, name=kopis_id, artist_name=[], event_type=event_type,
+                           start_date=end_date, end_date=end_date))
+        await db.commit()
+
+    async def _fake_refresh(concert):
+        if not concert.kopis_id.startswith(prefix):
+            return False
+        concert.ticketing_links = {"INTERPARK": "https://example.com"}
+        return True
+
+    with patch.object(kopis_module, "refresh_ticketing_links", new=_fake_refresh):
+        updated = await kopis_module.refresh_festival_ticketing_links()
+
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(select(Concert).where(Concert.kopis_id.in_(list(targets))))
+        concerts = result.scalars().all()
+        links = {c.kopis_id: c.ticketing_links for c in concerts}
+        for concert in concerts:
+            await db.delete(concert)
+        await db.commit()
+
+    assert updated == 1
+    assert links[f"{prefix}_fest"] == {"INTERPARK": "https://example.com"}
+    assert not links[f"{prefix}_ended"]
+    assert not links[f"{prefix}_solo"]

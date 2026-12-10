@@ -34,7 +34,7 @@ from app.services.artist_identity import (
     identity_candidates,
 )
 from app.services.blog_draft import get_blog_draft, request_blog_draft, save_blog_draft_result, save_blog_draft_text
-from app.services.crawler import crawl_and_save
+# from app.services.crawler import crawl_and_save
 # from app.services.lastfm import ensure_artist_genres_cached
 from app.services.llm_batch_state import mark_llm_callback_received, try_stop_pod_if_done
 from app.services.pre_setlist import (
@@ -105,8 +105,9 @@ async def register_pass_tickets(
 
 # 등록 직후 백그라운드 작업 - 공연 단위라 묶음 등록도 한 번만 돌림
 def _add_registration_tasks(background_tasks: BackgroundTasks, ticket: Ticket) -> None:
-    if ticket.ticketing_site:
-        background_tasks.add_task(crawl_and_save, ticket.concert_id, ticket.ticketing_site)
+    # 크롤링 스크린샷은 LLM 입력 전용이라 LLM과 함께 끔
+    # if ticket.ticketing_site:
+    #     background_tasks.add_task(crawl_and_save, ticket.concert_id, ticket.ticketing_site)
     if ticket.concert and ticket.concert.artist_name:
         # 아티스트 정보가 있으니 예상 셋리스트도 바로 생성 시도(Setlist.fm 데이터가 없으면 조용히 스킵).
         # 이미 곡이 있거나 유저 수정본이면 건너뜀 - 같은 공연에 티켓이 여러 번 등록돼도 덮어쓰지 않음
