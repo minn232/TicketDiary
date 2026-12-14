@@ -1,775 +1,427 @@
-# TicketDiary Backend API
+# TicketDiary Backend
 
-FastAPI 기반 백엔드. 프론트엔드 연동을 위한 API 명세서.
+공연 티켓 다이어리 앱 **TicketDiary**의 백엔드 API 서버. FastAPI + PostgreSQL 기반이며, 티켓 OCR·공연 데이터 동기화·셋리스트·알림·소셜 기능을 제공한다.
+
+- 운영 API: `https://ticket-diary.com/api/v1`
+- 로컬 API: `http://localhost:8000/api/v1`
+- Swagger UI: `http://localhost:8000/docs` (`APP_DEBUG=true`일 때만 노출, `/redoc`·`/openapi.json`도 동일)
+- 헬스 체크: `GET /health`
 
 ---
 
-## 기본 설정
+## 1. 기술 스택
 
-### Base URL
+| 영역 | 사용 기술 |
+|------|-----------|
+| 웹 프레임워크 | FastAPI, Uvicorn |
+| DB | PostgreSQL (SQLAlchemy 2.x async + asyncpg), Alembic 마이그레이션 |
+| 인증 | JWT 액세스 토큰 + 리프레시 토큰(회전), 카카오 OAuth, 게스트 로그인 |
+| 배치 | APScheduler (서버 시간대 UTC 기준 cron) |
+| 외부 데이터 | KOPIS(공연), Setlist.fm(셋리스트), MusicBrainz(아티스트 정규화·장르), ListenBrainz(유사 아티스트), iTunes(미리듣기), Spotify·YouTube(곡 링크) |
+| OCR | Google Cloud Vision + 로컬 정규식 파싱 |
+| 저장소·알림 | AWS S3(이미지), Firebase FCM(푸시) |
+| 크롤링 | Playwright (예매처 페이지 스크린샷) |
+| LLM 연동 | 별도 LLM 서버(RunPod GPU pod)에 크롤 분석·아티스트 추출·일기·감상 메모 요청, 결과는 웹훅으로 수신 |
+
+> LLM 연동 배치(pod 시작/정지, 크롤·아티스트 추출·일기·감상 메모 전송)는 GPU 비용 때문에 현재 `scheduler.py`에서 주석 처리된 상태다. 코드와 웹훅 엔드포인트는 그대로 남아 있고, 다시 켤 때는 관련 job을 한꺼번에 해제해야 한다(시도만 켜면 pod이 정지되지 않는다).
+
+---
+
+## 2. 디렉터리 구조
+
 ```
-http://localhost:8000/api/v1
+backend/
+├── app/
+│   ├── main.py              # FastAPI 앱, 라우터·CORS·스케줄러 수명주기
+│   ├── api/v1/
+│   │   ├── router.py        # 라우터 등록(prefix 정의)
+│   │   └── endpoints/       # auth, tickets, concerts, setlists, admin ...
+│   ├── core/                # config(환경변수), database, deps(인증), security
+│   ├── models/              # SQLAlchemy 모델
+│   ├── schemas/             # Pydantic 요청/응답 스키마
+│   ├── services/            # 비즈니스 로직·외부 API 클라이언트
+│   └── batch/scheduler.py   # 정기 배치 등록
+├── alembic/                 # DB 마이그레이션
+├── static/                  # 관리자 페이지 HTML (admin*.html)
+├── scripts/                 # 운영·백필·백테스트 스크립트
+├── tests/                   # pytest
+├── requirements.txt
+└── .env.example
 ```
-개발 서버는 `uvicorn app.main:app --reload`로 실행. Swagger UI는 `http://localhost:8000/docs`에서 확인 가능.
+
+---
+
+## 3. 시작하기
+
+### 3.1 설치
+
+```bash
+cd backend
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+source .venv/bin/activate       # macOS/Linux
+
+pip install -r requirements.txt
+playwright install chromium     # 크롤링 기능을 쓸 때만
+```
+
+### 3.2 환경변수
+
+`.env.example`을 복사해 `.env`를 만들고 값을 채운다.
+
+```bash
+cp .env.example .env
+```
+
+| 분류 | 변수 | 설명 |
+|------|------|------|
+| DB | `DATABASE_URL` | 비동기 URL (`postgresql+asyncpg://...`) |
+| | `SYNC_DATABASE_URL` | 동기 URL (Alembic용) |
+| 인증 | `SECRET_KEY`, `ALGORITHM` | JWT 서명 |
+| | `ACCESS_TOKEN_EXPIRE_MINUTES` | 기본 1440(24시간) |
+| | `REFRESH_TOKEN_EXPIRE_DAYS` | 기본 30 |
+| 카카오 | `KAKAO_REST_API_KEY`, `KAKAO_REDIRECT_URI`, `KAKAO_CLIENT_SECRET`, `KAKAO_ADMIN_KEY` | Client Secret을 켠 경우 필수 |
+| 공연 데이터 | `KOPIS_API_KEY`, `KOPIS_BASE_URL` | |
+| | `SETLISTFM_API_KEY`, `SETLISTFM_BASE_URL` | |
+| | `MUSICBRAINZ_BASE_URL`, `MUSICBRAINZ_USER_AGENT` | User-Agent에 연락처 필수 |
+| | `LASTFM_*` | 현재 유사 아티스트는 ListenBrainz(인증 불필요)를 쓰며, Last.fm 값은 참고용 |
+| OCR | `GOOGLE_VISION_API_KEY` | |
+| 곡 링크 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `YOUTUBE_API_KEY` | 없으면 검색 화면 폴백만 동작 |
+| 저장소 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `S3_BUCKET_NAME` | |
+| 푸시 | `FIREBASE_CREDENTIALS_PATH` | |
+| 관리자 | `ADMIN_API_KEY` | 관리자 API·페이지의 `X-Admin-Key` 헤더 |
+| LLM | `LLM_EXTRACT_API_KEY`, `LLM_CRAWL_URL`, `LLM_ARTIST_URL`, `LLM_DIARY_URL`, `LLM_BLOG_URL` | LLM 서버 호출·웹훅 인증 |
+| | `RUNPOD_*` | GPU pod 자동 시작/정지(비워두면 트리거 안 함) |
+| 앱 | `APP_ENV`, `APP_DEBUG`, `CORS_ORIGINS` | |
+
+### 3.3 DB 마이그레이션
+
+```bash
+alembic upgrade head
+```
+
+### 3.4 서버 실행
+
+```bash
+uvicorn app.main:app --reload
+```
+
+### 3.5 테스트
+
+```bash
+pytest                       # 전체
+pytest tests/test_tickets.py # 파일 단위
+```
+
+테스트는 시작할 때 **로컬 DB의 모든 테이블을 TRUNCATE**한다. 안전장치로 `DATABASE_URL`의 호스트가 `localhost`/`127.0.0.1`이 아니면 실행을 중단한다. 외부 API는 목(mock)으로 대체한다.
+
+---
+
+## 4. API 공통 규칙
 
 ### 인증
-로그인 후 발급된 `access_token`을 모든 요청 헤더에 포함.
+
+로그인 후 받은 `access_token`을 요청 헤더에 담는다.
+
 ```
 Authorization: Bearer <access_token>
 ```
-토큰 유효 기간: 24시간. 만료 시 재로그인 필요.
 
-### 공통 에러 응답
+- 액세스 토큰은 24시간 유효, 만료되면 `POST /auth/refresh`로 재발급한다.
+- 리프레시 토큰은 회전 방식이라 재발급 때마다 새 토큰이 발급되고 이전 토큰은 폐기된다.
+- 관리자 API는 `X-Admin-Key: <ADMIN_API_KEY>` 헤더를 쓴다.
+- 인증이 없는 엔드포인트: `/auth/guest`, `/auth/kakao*`, `/auth/refresh`, `/app-config/*`, `/health`
+
+### 에러 응답
+
 ```json
 { "detail": "에러 메시지" }
 ```
+
 | 상태코드 | 의미 |
 |----------|------|
 | 401 | 인증 토큰 없음 또는 만료 |
 | 403 | 권한 없음 |
 | 404 | 리소스 없음 |
-| 409 | 중복 (이미 존재) |
-| 413 | 파일 크기 초과 |
+| 409 | 중복 |
+| 413 | 파일 크기 초과 (이미지 최대 10MB) |
+| 415 | 지원하지 않는 이미지 형식 |
 | 422 | 요청 형식 오류 |
 
 ---
 
-## 인증 API
+## 5. API 목록
 
-### 게스트 로그인
-앱 최초 실행 시 디바이스 ID로 게스트 계정 자동 생성.
-```
-POST /auth/guest
-```
+모든 경로는 `/api/v1` 아래에 있다. 별도 표기가 없으면 인증이 필요하다.
+
+### 5.1 인증 `/auth`
+
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| POST | `/auth/guest` | 디바이스 ID로 게스트 계정 생성/로그인 |
+| GET | `/auth/kakao/url` | 카카오 OAuth URL 조회 |
+| POST | `/auth/kakao` | 카카오 인증 코드로 로그인(신규면 가입) |
+| POST | `/auth/migrate` | 게스트 데이터를 카카오 계정으로 이전 (게스트 토큰으로 호출) |
+| POST | `/auth/refresh` | 액세스 토큰 재발급(리프레시 토큰 회전) |
+| POST | `/auth/logout` | 리프레시 토큰 폐기 (204) |
+| GET | `/auth/me` | 내 정보 |
+| PATCH | `/auth/me` | 닉네임·프로필 이미지 수정 |
+| DELETE | `/auth/me` | 회원 탈퇴, 데이터 삭제 (204) |
+
 ```json
-// Request
+// POST /auth/guest
 { "device_id": "unique-device-id-string" }
 
-// Response
+// 응답 (guest / kakao / migrate 공통)
 {
   "access_token": "eyJ...",
+  "refresh_token": "...",
   "token_type": "bearer",
   "user_id": "uuid",
   "role": "guest"
 }
 ```
 
-### 카카오 OAuth URL 조회
-```
-GET /auth/kakao/url
-```
-```json
-// Response
-{ "url": "https://kauth.kakao.com/oauth/authorize?..." }
-```
+`role`은 `guest` 또는 `kakao_user`다. 스키마의 정확한 필드는 `app/schemas/auth.py` 참고.
 
-### 카카오 로그인
-카카오 인증 코드로 로그인 (신규면 계정 생성, 기존이면 조회).
-```
-POST /auth/kakao
-```
-```json
-// Request
-{ "code": "kakao-auth-code" }
+### 5.2 공연 `/concerts`
 
-// Response
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| POST | `/concerts/scan` | 티켓 사진 OCR + KOPIS 공연 후보 검색 (multipart `image`, JPEG/PNG/HEIC/WebP) |
+| GET | `/concerts/search?keyword=` | 공연 검색 |
+| GET | `/concerts/{kopis_id}` | 공연 상세 |
+| GET | `/concerts/{concert_id}/timetable` | 타임테이블 조회(없으면 404) |
+| PUT | `/concerts/{concert_id}/timetable` | 타임테이블 등록/수정(upsert) |
+
+- `/scan` 응답은 `extracted`(OCR로 뽑은 제목·아티스트·날짜·시간·장소·좌석·예매처·가격·배송일·`event_type`)와 `candidates`(KOPIS 후보 목록)로 구성된다. 없는 필드는 `null`이고, `event_type`은 `SOLO | FESTIVAL | UNKNOWN`이다.
+- `/search`는 DB 기준 검색이다(KOPIS 실시간 아님). 공연명과 아티스트명(별칭·원어 표기 포함)으로 매치하고 종료된 공연은 제외한다. 매일 밤 KOPIS 동기화 주기만큼(최대 하루) 지연될 수 있어 타이핑마다 호출해도 외부 API를 쓰지 않는다. `/scan`의 후보 검색은 KOPIS 실시간 검색을 쓴다.
+
+### 5.3 티켓 `/tickets`
+
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| POST | `/tickets` | 티켓 등록 (`concert_id` 또는 `kopis_id` 중 하나 필수) |
+| POST | `/tickets/pass` | 2일권/3일권 등록(관람일마다 티켓을 만들어 묶음) |
+| GET | `/tickets` | 내 티켓 목록 (`limit`/`offset` 선택, 기본 상한 200) |
+| GET | `/tickets/{id}` | 티켓 상세 |
+| PATCH | `/tickets/{id}` | 티켓 수정 |
+| DELETE | `/tickets/{id}` | 티켓 삭제 (204) |
+| POST | `/tickets/{id}/delivered` | 배송 전 티켓을 실물 스캔 없이 공연 전으로 전환 |
+| GET | `/tickets/{id}/preview-tracks` | 티켓을 열 때 재생할 iTunes 30초 미리듣기 후보 |
+
+```json
+// POST /tickets
 {
-  "access_token": "eyJ...",
-  "token_type": "bearer",
-  "user_id": "uuid",
-  "role": "kakao_user"
-}
-```
-
-### 게스트 → 카카오 마이그레이션
-게스트 상태에서 카카오 로그인 시 기존 데이터 이전.
-```
-POST /auth/migrate
-Authorization: Bearer <guest_token>
-```
-```json
-// Request
-{ "code": "kakao-auth-code" }
-
-// Response (새 카카오 토큰)
-{
-  "access_token": "eyJ...",
-  "token_type": "bearer",
-  "user_id": "uuid",
-  "role": "kakao_user"
-}
-```
-
-### 내 정보 조회
-```
-GET /auth/me
-Authorization: Bearer <token>
-```
-```json
-// Response
-{
-  "id": "uuid",
-  "nickname": "홍길동",
-  "profile_image_url": "https://...",
-  "role": "kakao_user",
-  "is_guest": false
-}
-```
-> 설정 정보(`show_predicted_setlist`, `notification_settings`)는 `GET /settings` 사용.
-
-### 회원 탈퇴
-```
-DELETE /auth/me
-Authorization: Bearer <token>
-```
-성공 시 204 No Content.
-
----
-
-## 공연 API
-
-### 티켓 스캔 (OCR)
-티켓 사진을 업로드하면 OCR로 정보 추출 + KOPIS에서 공연 후보 검색.
-```
-POST /concerts/scan
-Authorization: Bearer <token>
-Content-Type: multipart/form-data
-```
-```
-Form: image (파일, 최대 10MB, JPEG/PNG/HEIC/WebP 지원)
-```
-```json
-// Response
-{
-  "extracted": {
-    "title": "아이유 콘서트",
-    "artist": ["아이유"],
-    "date": "2030-06-01",
-    "time": "19:30",
-    "location": "KSPO돔",
-    "seat": "VIP석 1구역 5열 20번",
-    "platform": "YES24",
-    "price": 150000,
-    "shipping_date": "2030-05-15",
-    "event_type": "SOLO"
-  },
-  "candidates": [
-    {
-      "id": "uuid",
-      "kopis_id": "PF123456",
-      "name": "아이유 콘서트",
-      "artist_name": ["아이유"],
-      "venue": "KSPO돔",
-      "start_date": "2030-06-01T00:00:00Z",
-      "end_date": "2030-06-30T00:00:00Z",
-      "genre": ["대중음악"],
-      "poster_url": "https://...",
-      "event_type": "SOLO"
-    }
-  ]
-}
-```
-- `extracted`: OCR로 티켓에서 뽑아낸 정보 (없는 필드는 null)
-- `candidates`: KOPIS에서 검색된 공연 후보 목록 (유저가 선택)
-- `event_type`: `"SOLO"` | `"FESTIVAL"` | `"UNKNOWN"`
-
-### 공연 검색 (찜 공연 검색용)
-DB 기준 검색(KOPIS 실시간 아님, 2026-09-09부터) - 공연명 + 아티스트명(별칭/원어 표기 포함)으로
-매치, 타이핑마다 호출해도 되도록 외부 API를 안 탐. 종료된 공연은 제외. 매일 밤 KOPIS 동기화
-배치 주기만큼(최대 하루) 지연 가능. `/scan`(티켓 사진 스캔) 후보 검색은 이 엔드포인트를 안 쓰고
-KOPIS 실시간 검색을 그대로 씀.
-```
-GET /concerts/search?keyword=아이유
-Authorization: Bearer <token>
-```
-```json
-// Response: ConcertResponse[]
-[{ "id": "uuid", "kopis_id": "PF123456", "name": "아이유 콘서트", ... }]
-```
-
-### 공연 상세 조회
-```
-GET /concerts/{kopis_id}
-Authorization: Bearer <token>
-```
-```json
-// Response
-{
-  "id": "uuid",
+  "concert_id": "uuid",           // 또는 kopis_id
   "kopis_id": "PF123456",
-  "name": "아이유 콘서트",
-  "artist_name": ["아이유"],
-  "venue": "KSPO돔",
-  "start_date": "2030-06-01T00:00:00Z",
-  "end_date": "2030-06-30T00:00:00Z",
-  "genre": ["대중음악"],
-  "poster_url": "https://...",
-  "description": "공연 설명",
-  "price": [
-    { "seat_type": "VIP석", "price": 150000 },
-    { "seat_type": "R석", "price": 110000 }
-  ],
-  "event_type": "SOLO"
-}
-```
-
----
-
-## 티켓 API
-
-### 티켓 등록
-스캔 후 유저가 선택한 공연으로 티켓 등록. `concert_id`(DB UUID) 또는 `kopis_id` 중 하나 필수.
-```
-POST /tickets
-Authorization: Bearer <token>
-```
-```json
-// Request
-{
-  "concert_id": "uuid",          // 또는 kopis_id 사용
-  "kopis_id": "PF123456",
-  "delivery_date": "2030-05-15", // 배송 예정일 (선택)
-  "ticketing_site": "YES24",     // 예매처 (선택)
-  "price": 150000,               // 가격 (선택)
-  "seat_type": "VIP석",          // 좌석 (선택)
-  "attended_date": "2030-05-20"  // OCR로 추출한 실제 관람일 (선택)
-}
-
-// Response: 201 Created
-{
-  "id": "uuid",
-  "concert_id": "uuid",
-  "status": "before_concert",
-  "delivery_date": "2030-05-15T00:00:00Z",
+  "delivery_date": "2030-05-15",  // 이하 모두 선택
+  "awaiting_delivery": false,     // true면 배송 전 티켓으로 등록
   "ticketing_site": "YES24",
   "price": 150000,
   "seat_type": "VIP석",
-  "ticket_image_url": null,
-  "review": null,
-  "concert_photo_urls": null,
-  "attended_date": "2030-05-20T00:00:00Z",
-  "is_first_day": null,
-  "is_last_day": null,
-  "concert": { ...ConcertResponse }
-}
-```
-- `status` 자동 결정: 공연 종료 후 등록이면 `after_concert`, 아니면 `before_concert`
-- 등록 성공 시 배송일/공연전날/공연당일 알림 자동 생성
-- `is_first_day`/`is_last_day` 자동 판정: `attended_date`가 있고, 공연이 `event_type=SOLO`이며,
-  `concert.start_date`와 `end_date`가 다른 날(여러 날짜 공연)일 때만 자동 계산됨. 그 외(관람일 모름/
-  페스티벌/하루짜리 공연)엔 `null`로 남고, PATCH로 수동 지정 가능
-
-### 내 티켓 목록 조회
-```
-GET /tickets
-Authorization: Bearer <token>
-```
-```json
-// Response: TicketWithConcert[]
-// 공연 전 티켓 먼저, 공연일 기준 가까운 순 정렬
-[{ "id": "uuid", "status": "before_concert", "concert": {...}, ... }]
-```
-
-### 티켓 상세 조회
-```
-GET /tickets/{ticket_id}
-Authorization: Bearer <token>
-```
-
-### 티켓 수정
-```
-PATCH /tickets/{ticket_id}
-Authorization: Bearer <token>
-```
-```json
-// Request (수정할 필드만 포함)
-{
-  "delivery_date": "2030-05-20",
-  "seat_type": "R석",
-  "price": 110000,
-  "review": "너무 좋았어요",
-  "concert_photo_urls": ["https://s3.../photo1.jpg"],
-  "attended_date": "2030-05-20", // 이것만 보내면 is_first_day/is_last_day는 서버가 재판정
-  "is_first_day": true,          // is_first_day/is_last_day를 같이 보내면 수동 override(재판정 안 함)
-  "is_last_day": false,
-  "status": "after_concert",
-  "ticket_image_url": "https://s3.../ticket.jpg"
+  "attended_date": "2030-05-20"
 }
 ```
 
-### 티켓 삭제
-```
-DELETE /tickets/{ticket_id}
-Authorization: Bearer <token>
-```
-성공 시 204 No Content.
+- `status`는 자동 결정된다. 공연 종료 후 등록이면 `after_concert`, 아니면 `before_concert`다.
+- 등록하면 배송일·공연 전날·공연 당일 알림이 자동 생성된다.
+- `is_first_day`/`is_last_day`는 `attended_date`가 있고 `SOLO`이면서 여러 날짜 공연일 때만 자동 판정한다. 그 외에는 `null`이며 PATCH로 직접 지정할 수 있다. `attended_date`만 보내면 서버가 재판정하고, 둘을 함께 보내면 수동 값으로 취급한다.
+- 목록은 공연 전 티켓이 먼저, 공연일이 가까운 순으로 정렬된다.
+
+**티켓 기준 셋리스트·아티스트 보정**
+
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| GET | `/tickets/{id}/setlist` | 실제 셋리스트 (비어 있으면 빈 채로 응답하고 백그라운드로 한 번 더 채워봄) |
+| PATCH | `/tickets/{id}/setlist` | 실제 셋리스트 수정 |
+| GET | `/tickets/{id}/setlist/pre` | 예상 셋리스트 |
+| PATCH | `/tickets/{id}/setlist/pre` | 예상 셋리스트 수정 |
+| GET | `/tickets/{id}/setlist/pre/artist-candidates` | 예상 셋리가 빈 아티스트의 iTunes 후보 |
+| GET | `/tickets/{id}/setlist/pre/anchor-candidates` | 곡 제목 검색으로 아티스트 후보 찾기 |
+| POST | `/tickets/{id}/setlist/pre/anchor` | 고른 아티스트로 확정 후 예상 셋리 재생성 |
+| GET | `/tickets/{id}/artist-identity/candidates` | 잘못 연결된 아티스트의 교체 후보 |
+| POST | `/tickets/{id}/artist-identity` | 이 공연에서만 아티스트 연결 변경 |
+
+**공연 일기·감상 메모 (LLM)**
+
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| POST | `/tickets/{id}/diary` | 한줄평 기반 일기 생성 요청 (202, 즉시 반환) |
+| POST | `/tickets/{id}/blog-draft` | 감상 메모 저장 및 정리 요청 (202) |
+| GET | `/tickets/{id}/blog-draft` | 정리본 조회 (요청한 적 없으면 `status=none`) |
+| PUT | `/tickets/{id}/blog-draft/text` | 앱에서 고친 정리본 저장 |
+| POST | `/tickets/{id}/diary-result` | LLM 서버 웹훅 |
+| POST | `/tickets/{id}/blog-draft-result` | LLM 서버 웹훅 |
+
+일기 생성은 자정 배치가 처리하므로 클라이언트가 `GET /tickets/{id}`를 폴링해 `diary`가 채워지는 것을 확인한다.
+
+### 5.4 셋리스트 `/concerts/{concert_id}/setlist`
+
+앱은 티켓 기준 `/tickets/{id}/setlist...`를 쓴다. 아래 공연 단위 경로 중 **쓰기 API는 관리자 키(`X-Admin-Key`)가 필요**하다. 게스트 계정만 있어도 공용 공연 데이터를 고칠 수 있던 문제를 막기 위해서다.
+
+| 메서드 | 경로 | 권한 | 설명 |
+|--------|------|------|------|
+| GET | `/concerts/{id}/setlist` | 유저 | 실제 셋리스트 조회(여러 날 공연이면 `date` 쿼리 필수) |
+| GET | `/concerts/{id}/setlist/search` | 유저 | Setlist.fm 후보 검색 |
+| POST | `/concerts/{id}/setlist` | 관리자 | Setlist.fm ID로 저장 |
+| PATCH | `/concerts/{id}/setlist` | 관리자 | 직접 수정 |
+| GET | `/concerts/{id}/setlist/pre` | 유저 | 예상 셋리스트 조회 |
+| POST | `/concerts/{id}/setlist/pre/generate` | 유저 | 예상 셋리스트 생성 |
+| PATCH | `/concerts/{id}/setlist/pre` | 관리자 | 예상 셋리스트 수정 |
+
+- 곡 항목은 `{ "name": "...", "encore": false, "artist": null }`이고, `artist`는 페스티벌에서 곡의 소속 아티스트를 표시한다(단독 공연은 `null`).
+- 예상 셋리스트는 아티스트 과거 공연 데이터 기반의 확률 모델로 아티스트당 상위 20곡을 만든다. 페스티벌은 아티스트마다 20곡씩 `artist` 태그를 달아 생성하므로 프론트가 그룹핑해서 필요한 만큼만 잘라 쓴다.
+- 실제 셋리스트 자동 백필: 공연 종료 후 14일간, 안 채워진 셋리스트를 매일 배치가 재시도한다(유저가 티켓을 등록한 공연만).
+
+### 5.5 알림 `/notifications`
+
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| GET | `/notifications` | 목록 (`limit`/`offset` 선택, 기본 상한 200) |
+| GET | `/notifications/unread-count` | 안 읽은 알림 수 |
+| PATCH | `/notifications/read-all` | 전부 읽음 |
+| PATCH | `/notifications/{id}/read` | 읽음 처리 |
+| DELETE | `/notifications/{id}` | 삭제 (204) |
+
+`type`: `day_before` | `concert_day` | `delivery_day` | `ticketing_day` | `new_concert`
+
+### 5.6 소셜 `/social`
+
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| GET / PATCH | `/social/artists` | 팔로우 아티스트 조회 / 전체 교체 |
+| GET / PATCH | `/social/concerts` | 찜 공연 조회 / 전체 교체 |
+| GET | `/social/feed` | 뉴스피드(팔로우 아티스트의 새 공연) |
+| PATCH | `/social/feed/{id}/read` | 뉴스피드 읽음 |
+
+**폰 맞대기(일회용 친구 만남)**
+
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| POST | `/social/nearby/code` | BLE 광고 코드 발급 |
+| POST | `/social/nearby/sightings` | 맞댐 판정 등록 |
+| GET | `/social/nearby/match` | 상대 판정 도착 여부 폴링 |
+| GET | `/social/connections/requests` | 확인 대기 중인 연결 요청 |
+| POST | `/social/connections/requests/{id}/confirm` | 연결 요청 확인 |
+| DELETE | `/social/connections/requests/{id}` | 연결 요청 거절 (204) |
+| GET | `/social/connections/{peer_user_id}/card` | 연결 카드(연결 뒤 10분만 조회 가능) |
+
+### 5.7 추천·검색·기타
+
+| 메서드 | 경로 | 설명 |
+|--------|------|------|
+| GET | `/artists/search` | 아티스트 검색(팔로우용, DB 기준) |
+| GET | `/recommendations/artists` | 아티스트 추천(팔로우·관람 이력 기반) |
+| GET | `/recommendations/concerts` | 공연 추천(찜·티켓 인기도 기반) |
+| GET | `/music-links/resolve` | 셋리스트 곡을 Spotify·YouTube 등 서비스별 링크로 변환(못 찾으면 `url=null`, 결과는 DB 캐싱) |
+| GET | `/summary?period=6m` | 기간별 결산, `period`는 `6m` \| `1y` \| `all` |
+| GET/PATCH | `/settings` | 설정 조회/수정(`show_predicted_setlist`, `notification_settings`) |
+| PATCH | `/settings/fcm-token` | FCM 토큰 등록 |
+| POST | `/upload/concert-photo` | 공연 사진 업로드, 썸네일(`thumbnail`) 선택 |
+| GET | `/app-config/layout-weights` | 공연후 페이지 배치 가중치(인증 없음) |
+
+- `show_predicted_setlist`는 조회를 막는 스위치가 아니라 프론트의 블러 처리 취향 값이다.
+- 업로드는 이미지 최대 10MB이고, 반환된 URL을 `PATCH /tickets/{id}`의 `concert_photo_urls`에 추가한다.
+
+### 5.8 웹훅 (LLM 서버 → 백엔드)
+
+| 경로 | 설명 |
+|------|------|
+| `POST /concerts/{id}/crawl-result` | 예매처 크롤 분석 결과 |
+| `POST /concerts/{id}/artist-result` | 공연명·포스터 기반 아티스트 추출 결과 |
+| `POST /tickets/{id}/diary-result` | 공연 일기 결과 |
+| `POST /tickets/{id}/blog-draft-result` | 감상 메모 정리 결과 |
+
+### 5.9 관리자 `/admin`
+
+`X-Admin-Key` 헤더로 보호된다. 관리자 웹 페이지(`static/admin*.html`)가 이 API를 쓰며, 서버에서는 admin 서브도메인을 `/admin`으로 프록시한다.
+
+| 영역 | 주요 경로 |
+|------|-----------|
+| 공연 | `GET /admin/concerts`, `GET /admin/concerts/{id}` |
+| 라인업·타임테이블 | `PUT /admin/concerts/{id}/lineup`, `PUT .../timetable`, `DELETE .../timetable/admin-edit` |
+| 아티스트 표기 | `POST/PATCH/DELETE /admin/concerts/{id}/artist-name`, `.../artist-suggestion`, `.../group-membership`, `.../review`, `.../mark-festival` |
+| 아티스트 연결 | `.../artist-identity/candidates`, `POST .../artist-identity`, `GET /admin/artist-identity-changes`, `POST .../{id}/revert` |
+| 대표 아티스트 | `GET /admin/artists`, `GET /admin/artists/{id}`, 별칭·그룹 관계 추가/삭제, `GET/PATCH /admin/canonical-artist` |
+| 사용자 | `GET /admin/users`, `DELETE /admin/users/{id}` |
+| 크롤 대상 | `GET /admin/crawl-targets/yes24-melon`, `POST /admin/crawl-targets/{id}/screenshot` |
 
 ---
 
-## 셋리스트 API
+## 6. 주요 플로우
 
-> `songs`의 `artist` 필드는 페스티벌(아티스트 2명 이상)에서 이 곡이 누구 소속인지 표시합니다.
-> 단독 공연이면 항상 `null`입니다.
-
-### 실제 셋리스트 조회
-```
-GET /concerts/{concert_id}/setlist
-Authorization: Bearer <token>
-```
-```json
-// Response (없으면 404)
-{
-  "id": "uuid",
-  "concert_id": "uuid",
-  "setlistfm_id": "abc123",
-  "songs": [
-    { "name": "좋은 날", "encore": false, "artist": null },
-    { "name": "밤편지", "encore": true, "artist": null }
-  ],
-  "is_user_edited": false,
-  "edited_user_nickname": null
-}
-```
-
-### Setlist.fm 후보 검색
-실제 셋리스트 등록 전 후보를 검색해서 유저에게 보여줌.
-```
-GET /concerts/{concert_id}/setlist/search
-Authorization: Bearer <token>
-```
-```json
-// Response
-[
-  {
-    "setlistfm_id": "abc123",
-    "event_date": "2030-06-01",
-    "artist_name": "아이유",
-    "venue_name": "KSPO돔",
-    "city_name": "서울",
-    "song_count": 25,
-    "songs": [{ "name": "좋은 날", "encore": false }],
-    "url": "https://www.setlist.fm/setlist/..."
-  }
-]
-```
-
-### 실제 셋리스트 저장 (Setlist.fm)
-검색 결과에서 선택한 셋리스트 저장.
-```
-POST /concerts/{concert_id}/setlist
-Authorization: Bearer <token>
-```
-```json
-// Request
-{ "setlistfm_id": "abc123" }
-```
-
-### 실제 셋리스트 유저 수정
-```
-PATCH /concerts/{concert_id}/setlist
-Authorization: Bearer <token>
-```
-```json
-// Request
-{
-  "songs": [
-    { "name": "좋은 날", "encore": false },
-    { "name": "밤편지", "encore": false },
-    { "name": "celebrity", "encore": true }
-  ]
-}
-```
-
-### 실제 셋리스트 자동 생성
-아티스트별로 Setlist.fm을 자동 검색해서(유저 선택 없이 후보 1순위) 하나로 병합 저장.
-단독 공연이든 페스티벌이든 동일하게 동작(단독이면 아티스트 1명만 돎). 위 검색/저장(수동
-후보 선택) API와 별개 경로 - 정확도는 수동 후보 선택보다 낮을 수 있음(동명이인/같은 날
-다른 도시 공연 등으로 후보 1순위가 틀릴 가능성).
-```
-POST /concerts/{concert_id}/setlist/generate-festival
-Authorization: Bearer <token>
-```
-티켓 기준 twin: `POST /tickets/{ticket_id}/setlist/generate-festival`(날짜는 `ticket.attended_date` 자동 사용).
-
-**자동 백필**: 콘서트 종료(그 `performance_date`가 지난 뒤) 후 14일간, 아직 안 채워진 실제
-셋리스트를 매일 자정 배치(`app/batch/scheduler.py`)가 위 로직으로 자동 재시도함. 유저가
-티켓 등록한 콘서트만 대상. 14일이 지나도 안 채워지면 포기하고 유저의 수동 편집
-(`PATCH /concerts/{concert_id}/setlist`)을 기다림 - 이 엔드포인트는 그 자동 백필이 실패했을
-때 유저가 "다시 찾기"로 수동 트리거하는 용도로도 쓸 수 있음.
-
-### 예상 셋리스트 조회
-```
-GET /concerts/{concert_id}/setlist/pre
-Authorization: Bearer <token>
-```
-
-### 예상 셋리스트 생성
-아티스트 과거 공연 데이터 기반으로 아티스트당 상위 20곡 자동 생성. 페스티벌(아티스트 2명
-이상)이면 아티스트마다 각각 20곡씩(각 곡에 `artist` 태그) 자동으로 나눠서 생성 - 단독
-공연과 동일한 한도라 곡 수를 줄이지 않음(Setlist.fm 검색 비용은 top_n과 무관해서 넉넉히
-저장해도 API 호출이 늘지 않음). 프론트는 `artist` 태그로 그룹핑한 뒤 필요한 만큼만(예:
-미리보기 3곡) 잘라 쓰면 됨. 별도 호출/파라미터 불필요, 이 엔드포인트 하나로 단독/페스티벌
-둘 다 커버됨.
-```
-POST /concerts/{concert_id}/setlist/pre/generate
-Authorization: Bearer <token>
-```
-
-### 예상 셋리스트 유저 수정
-```
-PATCH /concerts/{concert_id}/setlist/pre
-Authorization: Bearer <token>
-```
-```json
-// Request
-{ "songs": [{ "name": "좋은 날", "encore": false }] }
-```
-
----
-
-## 타임테이블 API
-
-### 타임테이블 조회
-```
-GET /concerts/{concert_id}/timetable
-Authorization: Bearer <token>
-```
-```json
-// Response (없으면 404)
-{
-  "id": "uuid",
-  "concert_id": "uuid",
-  "contents": [
-    { "time": "17:00", "description": "입장 시작" },
-    { "time": "18:00", "description": "공연 시작" },
-    { "time": "20:30", "description": "공연 종료" }
-  ]
-}
-```
-
-### 타임테이블 등록/수정 (upsert)
-```
-PUT /concerts/{concert_id}/timetable
-Authorization: Bearer <token>
-```
-```json
-// Request
-{
-  "contents": [
-    { "time": "17:00", "description": "입장 시작" },
-    { "time": "18:00", "description": "공연 시작" }
-  ]
-}
-```
-
----
-
-## 알림 API
-
-### 알림 목록 조회
-```
-GET /notifications
-Authorization: Bearer <token>
-```
-```json
-// Response
-[
-  {
-    "id": "uuid",
-    "type": "day_before",
-    "title": "아이유 콘서트",
-    "body": "내일 공연이에요.",
-    "is_read": false,
-    "is_sent": true,
-    "scheduled_at": "2030-05-31T00:00:00Z"
-  }
-]
-```
-- `type`: `day_before` | `concert_day` | `delivery_day` | `ticketing_day` | `new_concert`
-
-### 알림 읽음 처리
-```
-PATCH /notifications/{notification_id}/read
-Authorization: Bearer <token>
-```
-```json
-// Response
-{ "id": "uuid", "is_read": true, ... }
-```
-
-### 알림 삭제
-```
-DELETE /notifications/{notification_id}
-Authorization: Bearer <token>
-```
-성공 시 204 No Content.
-
----
-
-## 소셜 API
-
-### 팔로우 아티스트 조회
-```
-GET /social/artists
-Authorization: Bearer <token>
-```
-```json
-// Response
-{
-  "id": "uuid",
-  "user_id": "uuid",
-  "artists": [
-    { "artist_name": "아이유", "kopis_artist_id": "A000123" }
-  ]
-}
-```
-
-### 팔로우 아티스트 수정 (전체 교체)
-```
-PATCH /social/artists
-Authorization: Bearer <token>
-```
-```json
-// Request (전체 목록으로 교체)
-{
-  "artists": [
-    { "artist_name": "아이유", "kopis_artist_id": "A000123" },
-    { "artist_name": "세븐틴", "kopis_artist_id": "A000456" }
-  ]
-}
-```
-
-### 찜 공연 조회
-```
-GET /social/concerts
-Authorization: Bearer <token>
-```
-```json
-// Response
-{
-  "id": "uuid",
-  "user_id": "uuid",
-  "concerts": [
-    { "concert_id": "uuid", "kopis_concert_id": "PF123456" }
-  ]
-}
-```
-
-### 찜 공연 수정 (전체 교체)
-```
-PATCH /social/concerts
-Authorization: Bearer <token>
-```
-```json
-// Request
-{
-  "concerts": [
-    { "concert_id": "uuid", "kopis_concert_id": "PF123456" }
-  ]
-}
-```
-
-### 뉴스피드 조회
-팔로우한 아티스트의 새 공연 알림.
-```
-GET /social/feed
-Authorization: Bearer <token>
-```
-```json
-// Response
-[
-  {
-    "id": "uuid",
-    "concert_id": "uuid",
-    "artist_name": "아이유",
-    "is_read": false,
-    "created_at": "2030-01-15T09:00:00Z",
-    "concert": { ...ConcertResponse }
-  }
-]
-```
-
-### 뉴스피드 읽음 처리
-```
-PATCH /social/feed/{feed_id}/read
-Authorization: Bearer <token>
-```
-
----
-
-## 설정 API
-
-> `show_predicted_setlist`는 조회/생성을 막는 스위치가 아니라 프론트 전용
-> 블러 처리 취향 값입니다 — 꺼져 있어도 `GET/POST/PATCH .../setlist/pre`는
-> 그대로 정상 응답합니다.
-
-### 설정 조회
-```
-GET /settings
-Authorization: Bearer <token>
-```
-```json
-// Response
-{
-  "show_predicted_setlist": true,
-  "notification_settings": {
-    "delivery": true,
-    "day_before": true,
-    "concert_day": true
-  }
-}
-```
-
-### 설정 수정
-```
-PATCH /settings
-Authorization: Bearer <token>
-```
-```json
-// Request (수정할 필드만)
-{
-  "show_predicted_setlist": false,
-  "notification_settings": {
-    "delivery": false,
-    "day_before": true,
-    "concert_day": true
-  }
-}
-```
-
-### FCM 토큰 등록
-앱 실행 시 또는 토큰 갱신 시 호출.
-```
-PATCH /settings/fcm-token
-Authorization: Bearer <token>
-```
-```json
-// Request
-{ "fcm_token": "firebase-fcm-token-string" }
-```
-
----
-
-## 결산 API
-
-### 기간별 결산 조회
-```
-GET /summary?period=6m
-Authorization: Bearer <token>
-```
-- `period`: `6m` (6개월) | `1y` (1년) | `all` (전체)
-
-```json
-// Response
-{
-  "period": "6m",
-  "concert_count": 12,
-  "song_count": 245,
-  "total_spent": 1320000,
-  "top_genre": "대중음악",
-  "artists": ["아이유", "세븐틴"],
-  "standing_count": 7,
-  "seated_count": 5,
-  "first_day_count": 3,
-  "last_day_count": 2
-}
-```
-
----
-
-## 업로드 API
-
-### 티켓 이미지 업로드
-```
-POST /upload/ticket-image
-Authorization: Bearer <token>
-Content-Type: multipart/form-data
-```
-```
-Form: image (파일, 최대 10MB)
-```
-```json
-// Response
-{ "url": "https://s3.ap-northeast-2.amazonaws.com/ticketdiary-images/ticket-images/uuid.jpg" }
-```
-업로드 후 반환된 URL을 `PATCH /tickets/{id}` → `ticket_image_url` 필드에 저장.
-
-### 공연 사진 업로드
-```
-POST /upload/concert-photo
-Authorization: Bearer <token>
-Content-Type: multipart/form-data
-```
-```
-Form: image (파일, 최대 10MB)
-```
-```json
-// Response
-{ "url": "https://s3.ap-northeast-2.amazonaws.com/ticketdiary-images/concert-photos/uuid.jpg" }
-```
-업로드 후 반환된 URL을 `PATCH /tickets/{id}` → `concert_photo_urls` 배열에 추가.
-
----
-
-## 주요 플로우
-
-### 티켓 등록 플로우
+### 티켓 등록
 
 ```
 1. 티켓 사진 촬영
-   → POST /upload/ticket-image  (선택: 이미지 저장)
-   → POST /concerts/scan        (OCR + 공연 후보 검색)
-
+   → POST /concerts/scan          (OCR + 공연 후보 검색)
 2. 유저가 candidates 중 공연 선택
-   → POST /tickets              (concert_id 또는 kopis_id로 등록)
-     ∟ 배송/공연전날/공연당일 알림 자동 생성
-     ∟ 백그라운드: 티켓팅 사이트 크롤링 시작
-
-3. (선택) 타임테이블, 셋리스트 설정
-   → PUT  /concerts/{id}/timetable
-   → POST /concerts/{id}/setlist/pre/generate
+   → POST /tickets                (배송/공연 전날/공연 당일 알림 자동 생성)
+3. (선택) 예상 셋리스트 확인
+   → GET  /tickets/{id}/setlist/pre
 ```
 
-### 공연 후 기록 플로우
+### 공연 후 기록
 
 ```
 1. 공연 사진 업로드
-   → POST /upload/concert-photo  (여러 장 반복)
-
+   → POST /upload/concert-photo   (여러 장 반복)
 2. 티켓 정보 업데이트
-   → PATCH /tickets/{id}
-     { concert_photo_urls, review, is_first_day, is_last_day }
-
-3. 실제 셋리스트 저장
-   → GET  /concerts/{id}/setlist/search  (Setlist.fm 후보 검색)
-   → POST /concerts/{id}/setlist         (후보 선택 저장)
-   또는
-   → PATCH /concerts/{id}/setlist        (직접 입력)
+   → PATCH /tickets/{id}          { concert_photo_urls, review, is_first_day, is_last_day }
+3. 실제 셋리스트 확인
+   → GET  /tickets/{id}/setlist
+4. (선택) 한줄평 → 일기, 감상 메모 → 블로그 글 정리
+   → POST /tickets/{id}/diary, POST /tickets/{id}/blog-draft
 ```
 
-### 소셜/알림 플로우
+### 소셜·알림
 
 ```
-1. 아티스트 팔로우 등록
-   → PATCH /social/artists
-
-2. (서버 배치 04:00 UTC) KOPIS 신규 공연 감지 → 뉴스피드 자동 생성
-
-3. 앱 실행 시 뉴스피드 확인
-   → GET /social/feed
-   → PATCH /social/feed/{id}/read
-
-4. FCM 푸시 수신 (공연전날/당일 KST 09:00 자동 발송)
-   → GET /notifications          (목록 확인)
-   → PATCH /notifications/{id}/read
+1. 아티스트 팔로우 → PATCH /social/artists
+2. 서버 배치가 KOPIS 신규 공연을 감지해 뉴스피드와 알림 자동 생성
+3. 앱 실행 시 → GET /social/feed, GET /notifications
+4. FCM 푸시: 공연 전날·당일 KST 09:00 발송(1분 간격 배치가 발송 대기 알림을 처리)
 ```
 
 ---
 
-## 티켓 status 값
+## 7. 정기 배치
 
-| 값 | 의미 | 전환 시점 |
-|----|------|----------|
-| `before_delivery` | 배송 전 | 수동 (PATCH) |
-| `before_concert` | 공연 전 | 티켓 등록 시 자동 설정, 매일 KST 00:05 배치로 자동 전환 |
-| `after_concert` | 공연 후 | 공연 종료 다음날 KST 자정 배치로 자동 전환 |
+`app/batch/scheduler.py`에서 등록한다. 스케줄러 시간대는 UTC라 아래는 KST 기준으로 환산한 값이다.
+
+| 시각(KST) | 작업 |
+|-----------|------|
+| 1분 간격 | 발송 대기 푸시 알림 처리 |
+| 00:00 | KOPIS 공연 동기화(신규 공연 감지·뉴스피드 생성) |
+| 00:10 | 티켓 상태 자동 전환 (배송 전 → 공연 전/후, 공연 전 → 공연 후) |
+| 00:12 | 종료된 공연의 찜 자동 해제 |
+| 00:15 | 페스티벌 예매 링크 갱신 |
+| 00:20 | 신규 아티스트 ListenBrainz 유사 아티스트 캐싱 |
+| 00:40 | 종료 후 14일 이내 공연의 실제 셋리스트 백필 |
+| 05:10 | 아티스트 정규화(MusicBrainz) 후 iTunes 미리듣기 캐시 워밍업 (정규화 단계는 현재 꺼짐, 워밍업만 동작) |
+| 05:40 | 오래된 맞대기 판정·코드·만료 연결 요청 정리 |
+| 05:45 | 만료·폐기된 리프레시 토큰 정리 |
+| 05:50 | 공연 후 30일 지난 알림 정리 |
+| 06:30 | MusicBrainz 장르·국가 동기화(결산 선호 장르 출처) |
+
+꺼져 있는 배치(코드는 주석으로 보존): 예매처 크롤 재시도·페스티벌 라인업 재확인, LLM 배치 전체(전송·재시도·유휴 체크·pod 정지).
+
+---
+
+## 8. 티켓 status
+
+| 값 | 의미 | 전환 |
+|----|------|------|
+| `before_delivery` | 배송 전 | 등록 시 `awaiting_delivery: true`로 보낸 티켓. `POST /tickets/{id}/delivered`로 수동 전환하거나, 전환 시점이 지나면 배치가 자동 전환 |
+| `before_concert` | 공연 전 | 등록 시 자동 설정 |
+| `after_concert` | 공연 후 | 관람일(없으면 공연 마지막 날) 다음날 KST 자정 이후, 매일 KST 00:10 배치로 자동 전환 |
+
+---
+
+## 9. 운영 메모
+
+- DB 스키마 변경은 항상 Alembic 마이그레이션으로 한다(`alembic revision --autogenerate -m "..."` 후 내용 확인).
+- 로그는 INFO 수준으로 stdout(journald)에 남는다. `httpx` 로그는 URL에 API 키가 섞일 수 있어 WARNING 이상만 출력한다.
+- 예매처(티켓링크·YES24·멜론) 크롤링은 서버 IP가 차단되어 있어, 이 사이트들은 로컬에서 미리 크롤한 결과(`scripts/yes24_melon_local_crawl.py`)를 쓴다.
+- 서버 배포·SSH·psql 명령은 저장소 `docs/SERVER_OPS.md`를 참고한다.
