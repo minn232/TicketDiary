@@ -51,6 +51,9 @@ class RealSetlistResponse {
   final String? setlistfmId;
   final List<SongEntry> songs;
   final bool isUserEdited;
+
+  /// 사전 조회 실패 시 만든 로컬 대체 값. 정보가 없는 정상 응답과 구분한다.
+  final bool loadFailed;
   final String? editedUserNickname;
 
   /// 콘서트에 등록된 아티스트 전원. [songs]에 없는 아티스트도 포함될 수 있음
@@ -66,6 +69,7 @@ class RealSetlistResponse {
     this.setlistfmId,
     required this.songs,
     required this.isUserEdited,
+    this.loadFailed = false,
     this.editedUserNickname,
     this.artistNames = const [],
     this.artistStatuses = const [],

@@ -290,7 +290,7 @@ class _BlogMemoButtonState extends State<BlogMemoButton> {
                           child: Text(
                             // [백엔드 수정] 정리 안내 대신 메모 안내.
                             _showDraftResult
-                                ? '감상을 적어두면 다음 날 글이 정리돼요'
+                                ? '자동 글 정리 · 추가 예정'
                                 : '공연 감상을 여기에 적어 둘 수 있어요',
                             style: TextStyle(
                               fontSize: context.sp(10.5),
@@ -481,7 +481,7 @@ class _BlogMemoPageState extends State<BlogMemoPage> {
       final ok = await showPaperDialog<bool>(
         context,
         title: '메모를 고칠까요?',
-        message: '고친 메모로 다음 날 다시 정리돼요. 지금 정리된 글은 새 글이 나오면 바뀌어요.',
+        message: '메모는 저장할 수 있어요. 자동 글 정리는 추가 예정이에요.',
         actions: const [
           PaperDialogAction(
             label: '취소',
@@ -510,7 +510,9 @@ class _BlogMemoPageState extends State<BlogMemoPage> {
       } catch (e) {
         if (!mounted) return true;
         setState(() => _saving = false);
-        final detail = e is ApiException && e.statusCode == 400
+        final detail = e is ApiException && e.statusCode == 429
+            ? '저장 요청이 많아요. 작성한 메모는 이 화면에 남아 있어요. 잠시 후 다시 시도해 주세요.'
+            : e is ApiException && (e.statusCode == 400 || e.statusCode == 422)
             ? e.message
             : '네트워크 상태를 확인해 주세요.';
         final retry = await showPaperDialog<bool>(
@@ -519,14 +521,14 @@ class _BlogMemoPageState extends State<BlogMemoPage> {
           message: detail,
           actions: const [
             PaperDialogAction(
-              label: '그냥 닫기',
+              label: '계속 작성',
               value: false,
               style: PaperButtonStyle.quiet,
             ),
             PaperDialogAction(label: '다시 시도', value: true),
           ],
         );
-        if (retry != true) return true;
+        if (retry != true) return false;
       }
     }
   }
@@ -554,13 +556,6 @@ class _BlogMemoPageState extends State<BlogMemoPage> {
     if (!await _saveMemoIfChanged()) return;
     if (_showDraftResult) await _saveResultEdit();
     if (mounted) Navigator.of(context).pop(_draft);
-  }
-
-  /// 같은 메모를 다시 보내면 서버가 실패 횟수만 초기화함.
-  Future<void> _retry() async {
-    final text = (_draft.emotion ?? _memo.text).trim();
-    if (text.isEmpty) return;
-    await _save(text);
   }
 
   Future<void> _sendToBlog() async {
@@ -833,14 +828,6 @@ class _BlogMemoPageState extends State<BlogMemoPage> {
   }
 
   Widget _memoTab(BuildContext context) {
-    final status = _draft.status;
-    final note = switch (status) {
-      BlogDraftStatus.none => '자정이 지나면 글로 정리돼요. 다 되면 알려드릴게요.',
-      BlogDraftStatus.pending => '자정이 지나면 정리돼요. 그 전까지는 계속 고칠 수 있어요.',
-      BlogDraftStatus.done => '정리된 글이 있어요. 메모를 고치면 다음 날 다시 정리돼요.',
-      BlogDraftStatus.stale => '고친 메모는 다음 날 다시 정리돼요. 그 전까지는 이전 글을 쓸 수 있어요.',
-      BlogDraftStatus.failed => '정리하지 못했어요.',
-    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -855,12 +842,8 @@ class _BlogMemoPageState extends State<BlogMemoPage> {
         ),
         _footer(
           context,
-          note: _showDraftResult ? note : '',
+          note: '자동 글 정리 · 추가 예정',
           counter: '${_memo.text.characters.length}/$_maxMemoLength',
-          link: _showDraftResult && status == BlogDraftStatus.failed
-              ? '오늘 밤 다시 정리하기'
-              : null,
-          onLink: _saving ? null : _retry,
         ),
       ],
     );
@@ -872,9 +855,7 @@ class _BlogMemoPageState extends State<BlogMemoPage> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 32),
           child: Text(
-            _draft.status == BlogDraftStatus.none
-                ? '내 메모를 적으면\n다음 날 여기에 정리된 글이 채워져요.'
-                : '아직 정리 전이에요.\n자정이 지나면 정리돼서 여기에 채워져요.',
+            '추가 예정',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: context.sp(13.5),

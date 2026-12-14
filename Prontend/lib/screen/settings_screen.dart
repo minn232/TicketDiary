@@ -557,6 +557,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 _divider,
                                 _SwitchRow(
                                   title: '티켓 배송일 알림',
+                                  subtitle: '배송일이 확인된 티켓만 알려드려요',
                                   value: pushTicketDelivery,
                                   onChanged: _setDelivery,
                                   indent: true,
@@ -566,6 +567,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 // new_concert로 서버 저장
                                 _SwitchRow(
                                   title: '찜한 아티스트 새 공연 알림',
+                                  subtitle: '출연진 정보가 있는 공연만 알려드려요',
                                   value: pushFavArtistConcert,
                                   onChanged: _setFavArtistConcert,
                                   indent: true,
@@ -575,6 +577,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 // ticketing으로 서버 저장
                                 _SwitchRow(
                                   title: '찜한 공연 예매 알림',
+                                  subtitle: '예매일이 확인된 공연만 알려드려요',
                                   value: pushPinnedConcert,
                                   onChanged: _setPinnedConcert,
                                   indent: true,
@@ -804,6 +807,7 @@ class _MenuRow extends StatelessWidget {
 
 class _SwitchRow extends StatelessWidget {
   final String title;
+  final String? subtitle;
   final bool value;
   final ValueChanged<bool> onChanged;
   // "푸쉬 알림" 하위 항목처럼 상위 줄과 구분되게 왼쪽으로 들여써야 할 때 true.
@@ -811,6 +815,7 @@ class _SwitchRow extends StatelessWidget {
 
   const _SwitchRow({
     required this.title,
+    this.subtitle,
     required this.value,
     required this.onChanged,
     this.indent = false,
@@ -822,20 +827,38 @@ class _SwitchRow extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: () => onChanged(!value),
-        child: SizedBox(
-          height: 56,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
           child: Padding(
-            padding: EdgeInsets.only(left: indent ? 32 : 16, right: 16),
+            padding: EdgeInsets.fromLTRB(indent ? 32 : 16, 8, 16, 8),
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: context.sp(indent ? 14 : 15),
-                      fontWeight: indent ? FontWeight.w700 : FontWeight.w800,
-                      color: PaperColors.ink,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: context.sp(indent ? 14 : 15),
+                          fontWeight: indent
+                              ? FontWeight.w700
+                              : FontWeight.w800,
+                          color: PaperColors.ink,
+                        ),
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          subtitle!,
+                          style: TextStyle(
+                            fontSize: context.sp(11),
+                            color: PaperColors.muted,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 // 초록 기본 스위치 대신 갈색 잉크

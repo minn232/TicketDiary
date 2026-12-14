@@ -218,6 +218,7 @@ class _ConcertAfterPageContentsState extends State<ConcertAfterPageContents> {
                 concertId: concertId ?? '',
                 songs: const [],
                 isUserEdited: false,
+                loadFailed: true,
               );
             });
     }
@@ -547,11 +548,19 @@ class _RealSetlistContentState extends State<_RealSetlistContent> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _RealSetlistEmptyText(
-          text: setlistEmptyText(
-            _statusFor(artist),
-            refilling: _refilling,
-            loading: _loading,
-          ),
+          text:
+              _response?.loadFailed == false &&
+                  _settled &&
+                  !_loading &&
+                  !_refilling &&
+                  _artistNames.isEmpty &&
+                  artist == null
+              ? const SetlistEmptyText('아티스트 정보 · 추가 예정')
+              : setlistEmptyText(
+                  _statusFor(artist),
+                  refilling: _refilling,
+                  loading: _loading,
+                ),
           ink: widget.ink,
         ),
         if (onFixIdentity != null && !_refilling) ...[
@@ -4629,7 +4638,7 @@ class _RealTimetableNoteState extends State<_RealTimetableNote> {
             ? '조회 중'
             : _status == 'error'
             ? '오류'
-            : '미정',
+            : '추가 예정',
         style: _articleText(
           context,
           size: 12,

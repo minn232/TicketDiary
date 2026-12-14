@@ -87,15 +87,15 @@ void main() {
       expect(NewsModel.ticketingSummary(day(22), null), '예매 D-22');
       expect(NewsModel.ticketingSummary(day(0), null), '예매 오늘');
       expect(NewsModel.ticketingSummary(day(-1), null), '예매 중');
-      expect(NewsModel.ticketingSummary(null, null), '예매일 미정');
+      expect(NewsModel.ticketingSummary(null, null), '추가 예정');
     });
 
-    test('다음 단계 날짜가 미정이면 그 단계 이름으로', () {
+    test('다음 단계 날짜가 없으면 추가 예정으로 표시한다', () {
       expect(
         NewsModel.ticketingSummary(null, [
           const TicketingPhaseEntry(phase: '2차 예매'),
         ]),
-        '2차 예매 날짜 미정',
+        '추가 예정',
       );
     });
   });
@@ -112,6 +112,6 @@ void main() {
         'end_date': '2026-12-19T00:00:00',
       },
     });
-    expect(m.description, '예매일 미정\n2026.12.19');
+    expect(m.description, '추가 예정\n2026.12.19');
   });
 }

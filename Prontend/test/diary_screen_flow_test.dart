@@ -33,6 +33,20 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(find.byType(DiaryPageFrame), findsOneWidget);
     expect(find.textContaining('공연 delivery'), findsWidgets);
+    // 배송일이 없어도 앞면에서 수령 촬영을 시작할 수 있다.
+    final receiveHint = find.text('티켓을 받았다면 터치해서 찍어 보세요');
+    expect(receiveHint, findsWidgets);
+    expect(
+      tester
+          .widgetList<GestureDetector>(
+            find.ancestor(
+              of: receiveHint.first,
+              matching: find.byType(GestureDetector),
+            ),
+          )
+          .any((widget) => widget.onTap != null),
+      isTrue,
+    );
     expect(find.textContaining('공연 future'), findsWidgets);
     expect(api.requests.where((r) => r.path == '/tickets'), isNotEmpty);
     expect(find.text('1 / 1'), findsOneWidget);

@@ -453,7 +453,7 @@ class NewsModel {
     return phases.last;
   }
 
-  // [백엔드 수정] 카드용 예매 요약 - "팬클럽 선예매 D-22" / "예매 D-3" / "예매 오늘" / "예매 중" / "예매일 미정".
+  // 카드용 예매 요약. 자동 수집이 중단되어 날짜가 없으면 "추가 예정"으로 표시.
   static String ticketingSummary(
     DateTime? ticketingDate,
     List<TicketingPhaseEntry>? phases,
@@ -461,7 +461,7 @@ class NewsModel {
     final next = nextTicketingPhase(phases);
     final name = next?.phase ?? '예매';
     final date = next != null ? next.date : ticketingDate;
-    if (date == null) return next != null ? '$name 날짜 미정' : '예매일 미정';
+    if (date == null) return '추가 예정';
     final diff = _daysFromToday(date);
     if (diff > 0) return '$name D-$diff';
     if (diff == 0) return '$name 오늘';
@@ -475,7 +475,7 @@ class NewsModel {
   }
 
   static String _ticketingDDay(DateTime? date) {
-    if (date == null) return '미정';
+    if (date == null) return '추가 예정';
     final diff = _daysFromToday(date);
     if (diff > 0) return 'T-$diff';
     if (diff == 0) return 'T-DAY';

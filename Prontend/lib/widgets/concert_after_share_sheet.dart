@@ -122,6 +122,11 @@ class _ConcertAfterShareSheetState extends State<ConcertAfterShareSheet> {
   BlogDraft? _blogDraft;
   Future<BlogDraft>? _blogLoad;
 
+  // 새 글 생성은 중단됐지만, 이미 완성된 글은 계속 공유할 수 있습니다.
+  bool get _canShareBlog =>
+      _blogDraft?.status == BlogDraftStatus.done &&
+      (_blogDraft?.text?.trim().isNotEmpty ?? false);
+
   Future<BlogDraft> _loadBlogDraft() {
     final load = widget.loadBlogDraft;
     if (load == null) return Future.value(BlogDraft.empty);
@@ -237,7 +242,7 @@ class _ConcertAfterShareSheetState extends State<ConcertAfterShareSheet> {
     }
     final text = draft.text?.trim() ?? '';
     if (draft.status != BlogDraftStatus.done || text.isEmpty) {
-      return _blogWaitMessage(draft);
+      return '추가 예정';
     }
     try {
       await Clipboard.setData(ClipboardData(text: text));
@@ -252,13 +257,6 @@ class _ConcertAfterShareSheetState extends State<ConcertAfterShareSheet> {
     if (await openNaverBlogWrite()) return message;
     return '글은 복사했지만 네이버 블로그를 열지 못했어요. 브라우저에서 열어 주세요.';
   }
-
-  String _blogWaitMessage(BlogDraft draft) => switch (draft.status) {
-    BlogDraftStatus.none => '감상 메모를 적으면 다음 날부터 블로그로 옮길 수 있어요.',
-    BlogDraftStatus.failed => '감상 메모를 글로 정리하지 못했어요. 메모를 고치면 다시 정리해요.',
-    _ when draft.overdue => '글 정리가 늦어지고 있어요. 조금만 기다려 주세요.',
-    _ => '감상 메모를 정리하고 있어요. 다음 날부터 블로그로 옮길 수 있어요.',
-  };
 
   /// 시스템 공유창 (인스타 DM, 그 밖의 앱).
   Future<String> _more() async {
@@ -768,14 +766,12 @@ class _ConcertAfterShareSheetState extends State<ConcertAfterShareSheet> {
                       : null,
                 ),
               _ShareTarget(
-                label: '블로그',
+                label: _canShareBlog ? '블로그' : '추가 예정',
                 icon: const _TargetIcon(
                   color: Color(0xFF03C75A),
                   child: Icon(Icons.edit_note_rounded, color: Colors.white),
                 ),
-                // [백엔드 수정] 정리 전엔 흐리게(눌러서 안내는 보임).
-                dimmed: _blogDraft?.status != BlogDraftStatus.done,
-                onTap: !_busy ? () => _run(_blog) : null,
+                onTap: !_busy && _canShareBlog ? () => _run(_blog) : null,
               ),
               _ShareTarget(
                 key: _moreKey,
@@ -848,22 +844,18 @@ class _ShareTarget extends StatelessWidget {
   final Widget icon;
   final VoidCallback? onTap;
 
-  /// [백엔드 수정] 누를 수는 있지만 흐리게.
-  final bool dimmed;
-
   const _ShareTarget({
     super.key,
     required this.label,
     required this.icon,
     required this.onTap,
-    this.dimmed = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
       child: Opacity(
-        opacity: onTap == null || dimmed ? .45 : 1,
+        opacity: onTap == null ? .45 : 1,
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(12),

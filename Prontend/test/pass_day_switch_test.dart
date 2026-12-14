@@ -11,6 +11,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('다른 관람일을 누르면 그 날 번호를 돌려주고 닫힌다', (tester) async {
+    addTearDown(PassDayRouteHandoff.releaseNow);
     tester.view.physicalSize = const Size(800, 1280) * 2;
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
@@ -59,6 +60,10 @@ void main() {
     await tester.tap(find.textContaining('08.03'));
     await tester.pumpAndSettle();
     expect(result, 2);
+    // 날짜 전환은 다음 페이지가 준비될 때까지 기존 라우트를 유지한다.
+    // 실제 다이어리에서 새 날짜 페이지를 띄운 뒤 실행하는 인계를 재현한다.
+    PassDayRouteHandoff.releaseAfterFrame();
+    await tester.pumpAndSettle();
     expect(find.byType(PassDaySwitcher), findsNothing);
   });
 

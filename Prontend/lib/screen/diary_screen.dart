@@ -21,6 +21,7 @@ import 'package:ticketdiary/services/api_client.dart';
 import 'package:ticketdiary/services/app_settings_store.dart';
 import 'package:ticketdiary/services/auth_service.dart';
 import 'package:ticketdiary/services/ticket_cache_store.dart';
+import 'package:ticketdiary/services/ticket_promotion_store.dart';
 import 'package:ticketdiary/services/ticket_refresh_bus.dart';
 import 'package:ticketdiary/services/ticket_scan_service.dart';
 import 'package:ticketdiary/services/ticket_service.dart';
@@ -891,9 +892,8 @@ class _DiaryScreenState extends State<DiaryScreen>
   /// 서버에 저장된 내 티켓 목록을 불러와 [_tickets]에 반영합니다.
   ///
   /// 이미 [_tickets]에 있는(예: 방금 스캔으로 막 추가한) 티켓과 id가 겹치면
-  /// 먼저 지운 뒤 서버 응답으로 다시 채웁니다 — "서버 응답이 항상 최신
-  /// 진실"이라는 원칙으로 처리해, 이 조회가 끝나기 전에 사용자가 스캔으로
-  /// 티켓을 추가해도 화면에 같은 티켓이 두 번 뜨지 않습니다.
+  /// 먼저 지운 뒤 서버 데이터로 교체하되 공연 후 화면 전환 이력을 복원합니다.
+  /// 조회 중 사용자가 티켓을 추가해도 화면에 같은 티켓이 두 번 뜨지 않습니다.
   ///
   /// - 주고받는 데이터: `GET /tickets` 응답(`TicketWithConcert` 배열,
   ///   `id`/`concert_id`/`status`/`delivery_date`/`ticketing_site`/`price`/
@@ -925,27 +925,29 @@ class _DiaryScreenState extends State<DiaryScreen>
     try {
       await AuthService.instance.ensureSession();
       if (!AuthService.instance.isLoggedIn) return;
+      final userId = AuthService.instance.userId;
 
       // TicketData.fromBackend가 동기적으로 TornTicketStore를 읽으므로,
       // 티켓 목록을 변환하기 전에 먼저 다 불러와둡니다.
       await TornTicketStore.instance.ensureLoaded();
       final tickets = await TicketService().listTickets();
-      final nextTickets = ticketDataFromBackend(tickets);
+      final displayed = await _restorePromotedTickets(
+        tickets,
+        userId: userId,
+        prune: true,
+      );
+      if (AuthService.instance.userId != userId) return;
+      final nextTickets = ticketDataFromBackend(displayed);
       // [백엔드 수정]
       // 조회를 시작한 화면이 먼저 사라져도(스플래시 미리보기) static 목록은 채움.
       // 서버 조회에 성공했을 때만 기존 서버 티켓을 교체(일시 실패가 빈 목록으로 덮지 않게).
       _tickets.removeWhere((t) => t.info?.ticketId != null);
       _tickets.addAll(nextTickets);
       _usingCachedTickets = false;
-      _loadedForUserId = AuthService.instance.userId;
+      _loadedForUserId = userId;
       _backendTicketsLoaded = true;
       _lastTicketLoadError = null;
-      unawaited(
-        TicketCacheStore.instance.save(
-          tickets,
-          userId: AuthService.instance.userId,
-        ),
-      );
+      unawaited(TicketCacheStore.instance.save(tickets, userId: userId));
     } catch (e) {
       _backendTicketsLoaded = false;
       _lastTicketLoadError = e;
@@ -958,12 +960,31 @@ class _DiaryScreenState extends State<DiaryScreen>
   // 세션에 이미 실제 서버 응답을 받았으면(캐시보다 최신) 건드리지 않음.
   static Future<void> _loadTicketsFromCache() async {
     if (_tickets.any((t) => t.info?.ticketId != null)) return;
-    final cached = await TicketCacheStore.instance.load(
-      userId: AuthService.instance.userId,
-    );
+    final userId = AuthService.instance.userId;
+    final cached = await TicketCacheStore.instance.load(userId: userId);
     if (cached == null || cached.isEmpty) return;
-    _tickets.addAll(ticketDataFromBackend(cached));
+    final displayed = await _restorePromotedTickets(cached, userId: userId);
+    if (AuthService.instance.userId != userId) return;
+    _tickets.addAll(ticketDataFromBackend(displayed));
     _usingCachedTickets = true;
+  }
+
+  static Future<List<TicketWithConcert>> _restorePromotedTickets(
+    List<TicketWithConcert> tickets, {
+    required String? userId,
+    bool prune = false,
+  }) async {
+    if (userId == null) return tickets;
+    try {
+      return await TicketPromotionStore.instance.restore(
+        tickets,
+        userId: userId,
+        prune: prune,
+      );
+    } catch (_) {
+      // 기기 저장소 오류가 정상적인 서버 티켓 조회까지 막지는 않게 한다.
+      return tickets;
+    }
   }
 
   /// 공연 시간이 이미 지난 "공연 전" 티켓인지 확인합니다.
@@ -1013,7 +1034,7 @@ class _DiaryScreenState extends State<DiaryScreen>
     // 2. 강조 시작 얼마 후 실제 전환 시작.
     await Future.delayed(_spotlightHoldDuration);
     if (!mounted) return;
-    _promoteTicket(id);
+    await _promoteTicket(id);
 
     // 전환(페이드) 지속 시간만큼 대기.
     await Future.delayed(_promotionFadeDuration);
@@ -1031,12 +1052,30 @@ class _DiaryScreenState extends State<DiaryScreen>
   }
 
   /// 공연 날짜/시간(D-day)이 지난 "공연 전" 티켓 하나를 "공연 후" 상태로 바꿉니다.
-  void _promoteTicket(String id) {
-    final index = _tickets.indexWhere((t) => t.id == id);
+  Future<void> _promoteTicket(String id) async {
+    var index = _tickets.indexWhere((t) => t.id == id);
     if (index == -1) return;
 
     final ticket = _tickets[index];
     if (!_isDueForPromotion(ticket)) return;
+
+    final userId = AuthService.instance.userId;
+    if (ticket.info?.ticketId != null) {
+      if (userId == null) return;
+      try {
+        await TicketPromotionStore.instance.markPromoted(
+          userId: userId,
+          ticketId: ticket.id,
+          date: ticket.info!.date!,
+        );
+      } catch (_) {
+        if (mounted) _showSnack('전환 상태를 저장하지 못했어요. 다시 시도해주세요.');
+        return;
+      }
+      if (!mounted || AuthService.instance.userId != userId) return;
+      index = _tickets.indexWhere((t) => identical(t, ticket));
+      if (index == -1) return;
+    }
 
     // "공연 전 티켓 예시"처럼 이름에 "공연 전"이 들어있으면, 전환하면서
     // 이름도 "공연 후"로 함께 바꿔줍니다(실제 공연명에는 영향 없음).
@@ -1048,6 +1087,7 @@ class _DiaryScreenState extends State<DiaryScreen>
       status: TicketStatus.afterConcert,
       info: ticket.info,
       id: ticket.id,
+      tornRevealed: ticket.tornRevealed,
       attendedDayChoices: ticket.attendedDayChoices,
       passGroupId: ticket.passGroupId,
     );
@@ -1673,12 +1713,27 @@ class _DiaryScreenState extends State<DiaryScreen>
   Future<TicketInfo?> _ensureAttendedDate(TicketData ticket) async {
     final picked = await _pickAttendedDate(ticket.attendedDayChoices);
     if (picked == null || !mounted) return null;
+    final userId = AuthService.instance.userId;
     try {
       final updated = await _ticketService.updateTicket(
         ticket.id,
         attendedDate: picked,
       );
-      if (!mounted) return null;
+      await _restorePromotedTickets([updated], userId: userId);
+      final attendedDate = updated.attendedDate;
+      if (userId != null &&
+          updated.status == 'before_concert' &&
+          ticket.status == TicketStatus.afterConcert &&
+          attendedDate != null &&
+          !attendedDate.isAfter(DateTime.now())) {
+        // 공연 후 페이지 진입 중 처음 고른 관람일은 그 날짜로 새 이력을 남긴다.
+        await TicketPromotionStore.instance.markPromoted(
+          userId: userId,
+          ticketId: ticket.id,
+          date: attendedDate,
+        );
+      }
+      if (!mounted || AuthService.instance.userId != userId) return null;
       final info = TicketData.fromBackend(updated).info;
       setState(() {
         ticket.info = info;
@@ -1686,7 +1741,7 @@ class _DiaryScreenState extends State<DiaryScreen>
       });
       return info;
     } catch (_) {
-      if (mounted) _showSnack('관람일을 저장하지 못했어요. 다시 시도해주세요.');
+      if (mounted) _showSnack('관람일을 반영하지 못했어요. 다시 시도해주세요.');
       return null;
     }
   }
@@ -1834,20 +1889,20 @@ class _DiaryScreenState extends State<DiaryScreen>
     }
   }
 
-  // [백엔드 수정] 배송일 전 "받았어요" - 카드 뒤집기 탭과 헷갈리지 않게 한 번 확인.
+  // 배송 완료 표시를 누르면 사진 없이 실제 수령 여부를 확인한다.
   Future<void> _confirmTicketReceived(TicketData ticket) async {
     final confirmed = await showPaperDialog<bool>(
       context,
-      title: '티켓을 받으셨나요?',
+      title: '배송이 완료되었습니까?',
       emphasis: ticket.title,
-      message: '공연 전 티켓으로 바꿀게요.',
+      message: '사진을 등록하지 않고 수령 처리할게요.',
       actions: const [
         PaperDialogAction(
-          label: '아직이에요',
+          label: '아니요',
           value: false,
           style: PaperButtonStyle.outline,
         ),
-        PaperDialogAction(label: '받았어요', value: true),
+        PaperDialogAction(label: '예', value: true),
       ],
     );
     if (confirmed != true || !mounted) return;
@@ -1971,6 +2026,7 @@ class _DiaryScreenState extends State<DiaryScreen>
     // 같이 산 날은 서버가 한 번에 지우므로 산 묶음마다 한 번만 요청
     final deleted = <String>{};
     final requested = <String>{};
+    final userId = AuthService.instance.userId;
     try {
       for (final day in targets) {
         if (!requested.add(day.passGroupId ?? day.id)) continue;
@@ -1981,6 +2037,11 @@ class _DiaryScreenState extends State<DiaryScreen>
         }
         final boughtWith = group?.boughtWith(day) ?? [day];
         deleted.addAll(boughtWith.map((d) => d.id));
+        if (userId != null) {
+          TicketPromotionStore.instance
+              .clear(userId: userId, ticketIds: boughtWith.map((d) => d.id))
+              .ignore();
+        }
         for (final d in boughtWith) {
           unawaited(TornTicketStore.instance.clear(d.id));
         }
@@ -3291,7 +3352,7 @@ class _DiaryScreenState extends State<DiaryScreen>
     );
   }
 
-  // [백엔드 수정] 배송일이 되면 카메라 스캔 대신 터치 한 번으로 공연 전으로 넘김([ticket]이 있을 때만).
+  // 배송일이 지나면 수령 확인으로, 그 전에는 실물 촬영으로 수령 처리한다.
   Widget _buildTicketBeforeDelivery({
     required String title,
     TicketInfo? info,
@@ -3300,11 +3361,17 @@ class _DiaryScreenState extends State<DiaryScreen>
     final dDayLabel = _deliveryDDayLabel(info?.deliveryDate);
     final isRegisterReady = _isDeliveryDue(info?.deliveryDate);
 
-    // [백엔드 수정] 터치하면 받은 티켓 찍기.
-    final readyMessage = isRegisterReady ? '터치해서 도착한 티켓을 찍어 보세요' : null;
-    final onReadyTap =
-        isRegisterReady && !_isAddTicketExpanded && ticket != null
-        ? () => unawaited(_receiveTicketWithCamera(ticket))
+    final readyMessage = ticket == null
+        ? null
+        : isRegisterReady
+        ? '터치해서 티켓 수령을 확인해 주세요'
+        : '티켓을 받았다면 터치해서 찍어 보세요';
+    final onReadyTap = !_isAddTicketExpanded && ticket != null
+        ? () => unawaited(
+            isRegisterReady
+                ? _confirmTicketReceived(ticket)
+                : _receiveTicketWithCamera(ticket),
+          )
         : null;
 
     return GestureDetector(
@@ -3314,7 +3381,11 @@ class _DiaryScreenState extends State<DiaryScreen>
         title: title,
         info: info,
         // [백엔드 수정] 공연 D-day로 오해하지 않게 "배송" 표기.
-        bigCenterText: isRegisterReady ? '배송 완료' : '배송 $dDayLabel',
+        bigCenterText: info?.deliveryDate == null
+            ? '추가 예정'
+            : isRegisterReady
+            ? '배송 완료'
+            : '배송 $dDayLabel',
         centerMessage: readyMessage,
         fullRadius: true,
       ),
@@ -3326,10 +3397,14 @@ class _DiaryScreenState extends State<DiaryScreen>
     return DeliveryTicketBack(
       // [백엔드 수정] 날짜는 공연 날짜, 배송일은 따로 표시.
       date: info?.formattedDate ?? '-',
-      delivery: '${_formatDeliveryDate(info?.deliveryDate)} 예정',
-      // [백엔드 수정] 확인창 대신 받은 티켓 찍기.
-      // onReceived: () => unawaited(_confirmTicketReceived(ticket)),
-      onReceived: () => unawaited(_receiveTicketWithCamera(ticket)),
+      delivery: info?.deliveryDate == null
+          ? '추가 예정'
+          : '${_formatDeliveryDate(info?.deliveryDate)} 예정',
+      onReceived: () => unawaited(
+        _isDeliveryDue(info?.deliveryDate)
+            ? _confirmTicketReceived(ticket)
+            : _receiveTicketWithCamera(ticket),
+      ),
       venue: info?.venueName ?? '알 수 없는 공연장',
       // [백엔드 수정] 서버 값이 비면 '' 로 오므로 미정 처리, 가격은 원 단위 표기.
       seat: info == null || info.seat.isEmpty ? '미정' : info.seat,

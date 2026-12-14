@@ -28,7 +28,7 @@ void main() {
       expect(model.id, isNull);
       expect(model.concertDate, isNull);
       expect(model.periodText, isNull);
-      expect(model.ticketingText, '미정');
+      expect(model.ticketingText, '추가 예정');
     });
 
     for (final invalid in <String?>[null, '', 'not-a-date']) {
@@ -42,7 +42,7 @@ void main() {
         expect(model.concertEndDate, isNull);
         expect(model.ticketingDate, isNull);
         expect(model.periodText, isNull);
-        expect(model.description, '예매일 미정');
+        expect(model.description, '추가 예정');
       });
     }
 
@@ -206,7 +206,7 @@ void main() {
         TicketingPhaseEntry(phase: '일반 예매', date: day(3)),
       ];
       expect(NewsModel.nextTicketingPhase(phases), same(unknown));
-      expect(NewsModel.ticketingSummary(day(2), phases), '추가 예매 날짜 미정');
+      expect(NewsModel.ticketingSummary(day(2), phases), '추가 예정');
     });
   });
 

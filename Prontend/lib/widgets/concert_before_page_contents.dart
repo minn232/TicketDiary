@@ -495,19 +495,24 @@ class _ConcertBeforeBodyState extends State<_ConcertBeforeBody> {
   }
 
   /// concertId가 없는(로컬 예시 등) 티켓은 서버 조회 자체를 안 하므로,
-  /// 티켓에 이미 담겨 있던 값을 그대로 쓰고 없으면 "미정"을 보여줍니다.
-  /// concertId가 있으면 조회 상태([_FetchStatus])에 따라 로딩 중/미정/오류/
+  /// 티켓에 이미 담겨 있던 값을 그대로 쓰고 없으면 "추가 예정"을 보여줍니다.
+  /// concertId가 있으면 조회 상태([_FetchStatus])에 따라 로딩 중/추가 예정/오류/
   /// 실제 데이터를 구분해서 보여줍니다.
   Widget _buildTimetableBody(bool hasConcertId) {
     if (!hasConcertId) {
       final local = widget.ticketInfo?.timetable ?? const [];
-      return local.isEmpty ? const _UndecidedText() : _timetableList(local);
+      return local.isEmpty
+          ? const _UndecidedText(message: '추가 예정')
+          : _timetableList(local);
+    }
+    if (_timetableStatus == _FetchStatus.empty) {
+      return const _UndecidedText(message: '추가 예정');
     }
     if (_timetableStatus != _FetchStatus.loaded) {
       return _statusText(_timetableStatus, _timetableErrorCode);
     }
     return _fetchedTimetable.isEmpty
-        ? const _UndecidedText()
+        ? const _UndecidedText(message: '추가 예정')
         : _timetableList(_fetchedTimetable);
   }
 
@@ -569,7 +574,7 @@ class _ConcertBeforeBodyState extends State<_ConcertBeforeBody> {
             // 공연에 아티스트가 아직 없으면 찾기 링크를 띄울 대상도 없어 "미정"만
             // 나오던 것 - 왜 비었는지 알려줌
             : _UndecidedText(
-                message: _fetchedArtistNames.isEmpty ? '아티스트 정보가 아직 없어요' : '미정',
+                message: _fetchedArtistNames.isEmpty ? '아티스트 정보 · 추가 예정' : '미정',
               );
       }
       final list = _SetlistNumbered(

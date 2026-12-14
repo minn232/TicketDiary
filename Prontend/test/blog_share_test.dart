@@ -28,6 +28,7 @@ Future<List<String>> _tapBlog(
   WidgetTester tester, {
   required String outcome,
   Future<BlogDraft> Function()? loadBlogDraft,
+  bool available = true,
 }) async {
   final events = <String>[];
   final previous = UrlLauncherPlatform.instance;
@@ -64,15 +65,22 @@ Future<List<String>> _tapBlog(
     ),
   );
   await tester.pumpAndSettle();
+  final label = available ? '블로그' : '추가 예정';
   expect(
-    tester.getCenter(find.text('블로그')).dx,
+    tester.getCenter(find.text(label)).dx,
     greaterThan(tester.getCenter(find.text('사진 저장')).dx),
   );
   expect(
-    tester.getCenter(find.text('블로그')).dx,
+    tester.getCenter(find.text(label)).dx,
     lessThan(tester.getCenter(find.text('더보기')).dx),
   );
-  await tester.tap(find.text('블로그'));
+  if (!available) {
+    final button = tester.widget<InkWell>(
+      find.ancestor(of: find.text(label), matching: find.byType(InkWell)).first,
+    );
+    expect(button.onTap, isNull);
+  }
+  await tester.tap(find.text(label));
   await tester.pumpAndSettle();
   expect(tester.takeException(), isNull);
   return events;
@@ -102,23 +110,27 @@ void main() {
 
   final now = DateTime.now().toUtc();
   final waiting = <String, (BlogDraft, String)>{
-    '메모 없음': (BlogDraft.empty, '감상 메모를 적으면'),
+    '메모 없음': (BlogDraft.empty, '추가 예정'),
     '정리 대기': (
       BlogDraft(status: BlogDraftStatus.pending, requestedAt: now),
-      '감상 메모를 정리하고 있어요',
+      '추가 예정',
     ),
     '고친 뒤 대기(이전 글 있음)': (
       BlogDraft(status: BlogDraftStatus.stale, text: text, requestedAt: now),
-      '감상 메모를 정리하고 있어요',
+      '추가 예정',
     ),
     '자정 지나도 정리 전': (
       BlogDraft(
         status: BlogDraftStatus.pending,
         requestedAt: now.subtract(const Duration(days: 2)),
       ),
-      '글 정리가 늦어지고 있어요',
+      '추가 예정',
     ),
-    '정리 실패': (const BlogDraft(status: BlogDraftStatus.failed), '글로 정리하지 못했어요'),
+    '정리 실패': (const BlogDraft(status: BlogDraftStatus.failed), '추가 예정'),
+    '정리 완료지만 빈 글': (
+      const BlogDraft(status: BlogDraftStatus.done, text: '  '),
+      '추가 예정',
+    ),
   };
   for (final MapEntry(key: name, value: (draft, message)) in waiting.entries) {
     testWidgets('블로그 공유 $name: 복사·이동 없이 안내만', (tester) async {
@@ -126,6 +138,7 @@ void main() {
         tester,
         outcome: 'success',
         loadBlogDraft: () async => draft,
+        available: false,
       );
       expect(events, isEmpty);
       expect(find.textContaining(message), findsOneWidget);
@@ -133,8 +146,8 @@ void main() {
   }
 
   testWidgets('블로그 공유 미연결: 복사·이동 없이 안내만', (tester) async {
-    final events = await _tapBlog(tester, outcome: 'success');
+    final events = await _tapBlog(tester, outcome: 'success', available: false);
     expect(events, isEmpty);
-    expect(find.textContaining('감상 메모를 적으면'), findsOneWidget);
+    expect(find.text('추가 예정'), findsOneWidget);
   });
 }

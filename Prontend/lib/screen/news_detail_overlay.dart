@@ -654,7 +654,9 @@ class _ExpandedNewsDetail extends StatelessWidget {
               // 예매 단계가 있으면 다음 단계만 요약하고 탭하면 전체 목록. 없으면 단일 날짜 캘린더로 폴백.
               value: nextTicketingPhase != null
                   ? '${nextTicketingPhase.phase}\n${_phaseDDayLabel(nextTicketingPhase.date)}'
-                  : news.ticketingText ?? '미정',
+                  : news.ticketingText == null || news.ticketingText == '미정'
+                  ? '추가 예정'
+                  : news.ticketingText!,
               // [백엔드 수정] D-day 줄에만 밑줄(단계명 줄은 밑줄 없음).
               underlineLastLineOnly: true,
               onTap: ticketingPhases != null && ticketingPhases.isNotEmpty
@@ -999,7 +1001,7 @@ TicketingPhaseEntry? _nextTicketingPhase(List<TicketingPhaseEntry>? phases) =>
 
 // [백엔드 수정] 단계 하나의 D-day 라벨. NewsModel._ticketingDDay와 동일한 규칙.
 String _phaseDDayLabel(DateTime? date) {
-  if (date == null) return '미정';
+  if (date == null) return '추가 예정';
   final today = DateTime.now();
   final todayDate = DateTime(today.year, today.month, today.day);
   final target = DateTime(date.year, date.month, date.day);
@@ -1111,7 +1113,7 @@ class _TicketingPhasesDialog extends StatelessWidget {
   Widget _phaseRow(BuildContext context, TicketingPhaseEntry phase) {
     final date = phase.date;
     final dateText = date == null
-        ? '날짜 미정'
+        ? '추가 예정'
         : '${date.year}.${date.month.toString().padLeft(2, '0')}.'
               '${date.day.toString().padLeft(2, '0')}';
     return InkWell(
