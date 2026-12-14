@@ -1,70 +1,80 @@
-# TicketDiary LLM 서버 스켈레톤
+# TicketDiary LLM 서버
 
-백엔드팀이 라우팅/인증/재시도 구조를 전부 만들어둔 FastAPI 스켈레톤입니다.
+백엔드가 보낸 작업(포스터·크롤 스크린샷 분석, 아티스트 추출, 블로그 초안 생성)을 vLLM에 올린 비전-언어 모델(Qwen2.5-VL-7B)로 처리하고, 결과를 백엔드 웹훅으로 돌려주는 FastAPI 서버입니다. 추론은 GPU 서버(RunPod)에서 돌아가며, 현재 LLM 연동은 비용 때문에 꺼져 있습니다(백엔드 `scheduler.py`에서 배치만 주석 처리).
 
-**2026-08-06 업데이트: `analyze_crawl_screenshot`/`extract_artists_from_poster`는
-LLM팀 실제 코드(`extract_poster.py`)를 파일명 그대로 옮겨서 이미 연결해뒀습니다.** 둘 다
-poster_info 스키마(json_schema 강제 출력)를 쓰는 같은 함수(`extract_poster_info`)를
-공유합니다. 남은 건 아래 "실행 방법"의 `VLLM_BASE_URL` 설정 뿐입니다.
+## 동작 방식
 
-**2026-10-28 업데이트: 공연 일기 생성(`/diary-generate`, `generate_diary_text`)은 블로그 초안
-(`POST /blog-draft`, `blog_draft.py`)으로 대체됐습니다.** 백엔드가 일기 요청을 더 이상 보내지 않아
-`/diary-generate` 라우트는 주석 처리해뒀습니다.
+```
+백엔드 ──(배열 JSON, API 키)──▶ 이 서버 ──▶ 즉시 202 응답
+                                  │
+                                  └─ 백그라운드: vLLM 호출 ──▶ 결과를 백엔드 웹훅으로 전송
+```
 
-**2026-11-17 업데이트: 백엔드 밤 배치는 `POST /blog-draft/async`(JSON 배열, 각 항목은 `BlogDraftRequest` +
-`ticket_id`)를 씁니다.** 즉시 202를 돌려주고 생성은 백그라운드에서 해서 결과를
-`POST {BACKEND}/tickets/{ticket_id}/blog-draft-result`(성공 `{emotion, title, body}`, 실패 `{emotion, error}`)로
-보냅니다. 동기 `/blog-draft`는 생성이 100초를 넘으면 Cloudflare(RunPod 프록시)가 524로 끊어서(11/17 03시
-배치 블로그 0건) 바꿨고, 동기 라우트는 수동 테스트용으로 남겨뒀습니다.
+- 요청은 즉시 202를 돌려주고 처리는 백그라운드에서 합니다. 건당 처리에 몇 분이 걸려도 요청이 타임아웃되지 않습니다.
+- 백엔드가 보낸 API 키를 검증하고, 콜백을 보낼 때도 같은 키를 헤더에 담습니다.
+- 콜백까지 성공한 항목은 로컬 SQLite(`processed_ids.sqlite3`)에 기록해 같은 항목이 다시 오면 건너뜁니다. 처리 중 실패한 항목은 기록되지 않아 백엔드가 다음 배치에서 다시 보냅니다.
+- 모델 호출은 스레드풀에서 하고, 작업 종류별 동시 실행 수를 세마포어로 제한합니다.
 
-- `extract_poster.py`/`schema.py`는 LLM팀 원본 그대로이니(파일명도 동일) 로직을 고칠 일이
-  있으면 원본 파일을 갱신하고 다시 옮기는 방식으로 동기화해주세요 (직접 이 사본만 고치면
-  나중에 원본과 어긋남).
-- 반환 형태가 살짝 달라져도 괜찮습니다 — 백엔드 쪽 `normalize.py`가 필드명을 맞춰줍니다.
-  예외를 던져도 안전하게 로그만 남고 다음날 재시도됩니다.
+## 엔드포인트
 
-## 신경 쓰지 않아도 되는 것들 (이미 구현됨)
+| 메서드·경로 | 용도 | 응답 |
+|-------------|------|------|
+| `POST /crawl-analyze` | 예매 페이지 스크린샷에서 타임테이블·가격·배송일·아티스트 추출 | 202 |
+| `POST /artist-extract` | 포스터에서 아티스트와 공연 유형(SOLO/FESTIVAL) 추출 | 202 |
+| `POST /blog-draft/async` | 블로그 초안 생성(밤 배치용). 결과는 `POST {BACKEND}/tickets/{ticket_id}/blog-draft-result`로 전송 | 202 |
+| `POST /blog-draft` | 블로그 초안 동기 생성(수동 테스트용, 100초 넘으면 Cloudflare가 524로 끊음) | 200 |
+| `GET /health` | 상태 확인(인증 없음) | 200 |
 
-- **인증**: 백엔드가 보내는 요청의 API 키 검증, 백엔드로 콜백 보낼 때 같은 키를
-  실어 보내는 것 전부 자동 처리됩니다.
-- **즉시 응답(ACK)**: 요청이 들어오면 실제 처리를 기다리지 않고 바로 202를
-  반환합니다. 추론은 백그라운드에서 순서대로 처리됩니다. (건당 처리에 몇 분씩
-  걸려도, 이 서버가 30초 안에 202를 못 주는 일은 없습니다.)
-- **결과 전송(콜백)**: 추론이 끝나면 알아서 백엔드 웹훅으로 결과를 보냅니다.
-- **중복 처리 방지**: 이미 콜백까지 성공한 항목은 로컬 SQLite 장부에 기록해두고,
-  같은 항목이 또 오면 재추론 없이 스킵합니다. (처리 중 끊긴 항목은 장부에
-  기록이 없어서 다음날 정상적으로 재시도됩니다 — 별도 신경 쓸 필요 없음.)
+`/diary-generate`는 블로그 초안으로 대체되어 주석 처리되어 있습니다. 요청 바디는 객체가 아니라 JSON 배열이고(`/blog-draft`는 단일 객체), 필드 정의는 `schemas.py`에 있습니다. `/health`를 제외한 모든 요청은 `Authorization: Bearer <LLM_EXTRACT_API_KEY>`가 필요합니다.
 
-## 실행 방법
+## 코드 구조
+
+| 파일 | 역할 |
+|------|------|
+| `main.py` | 라우트, 백그라운드 처리, 동시성 제한 |
+| `auth.py`, `callback.py`, `dedup.py` | API 키 검증, 백엔드 콜백 전송, 중복 처리 방지 |
+| `config.py`, `schemas.py` | 환경변수, 요청 스키마 |
+| `inference.py` | 작업별 추론 진입점 |
+| `extract_poster.py`, `schema.py`, `prompts.py` | 포스터·스크린샷 정보 추출 프롬프트와 JSON 스키마 |
+| `extract_artist.py` | 아티스트명 전용 추출(공연 유형 포함) |
+| `blog_draft.py` | 블로그 초안 생성과 문체 후처리 |
+| `normalize.py` | 모델 출력을 백엔드가 받는 형태로 정리 |
+| `few_shot_examples/` | 프롬프트에 쓰는 예시 포스터 |
+| `test_*.py`, `wip_1021/` | 수동 테스트·실험 스크립트 |
+
+## 실행
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env
-# .env 열어서 LLM_EXTRACT_API_KEY, BACKEND_BASE_URL, VLLM_BASE_URL 채우기
+# .env를 만들고 아래 환경변수를 채웁니다
 uvicorn main:app --host 0.0.0.0 --port 8002
 ```
 
-**포트 주의**: vLLM(OpenAI 호환 서버)이 8000번을 쓰기로 확정됐습니다(`.env`의
-`VLLM_BASE_URL` 기본값도 `http://localhost:8000/v1`). 이 FastAPI 래퍼는 **8002번**으로
-띄우세요 - 8001번은 이 인스턴스의 nginx가 기본으로 예약해 둔 프록시라(`/etc/nginx/nginx.conf`
-참고) 쓸 수 없습니다.
+vLLM(OpenAI 호환 서버)을 같은 인스턴스에서 8000번으로 띄웁니다. 이 래퍼는 **8002번**을 씁니다(8001번은 인스턴스의 nginx 프록시가 예약). 프로세스는 이 하나뿐이고 별도 중계 서버는 없습니다.
 
-이 프로세스 하나만 떠있으면 됩니다 (별도 중계 서버 없음 — 모델 추론과 웹서버가
-같은 프로세스).
+### 환경변수 (`.env`)
 
-## 도메인/네트워크 (인프라 담당이 처리)
+| 변수 | 설명 | 기본값 |
+|------|------|--------|
+| `LLM_EXTRACT_API_KEY` | 백엔드와 공유하는 키(요청 검증·콜백 인증). **필수** | |
+| `BACKEND_BASE_URL` | 콜백을 보낼 백엔드 주소(끝에 `/` 없이) | `https://ticket-diary.com/api/v1` |
+| `VLLM_BASE_URL` | vLLM 서버 주소 | `http://localhost:8000/v1` |
+| `VLLM_API_KEY` | vLLM 키(임의 문자열) | `EMPTY` |
+| `CALLBACK_TIMEOUT_SECONDS` | 콜백 타임아웃 | `30` |
+| `DEDUP_DB_PATH` | 처리 완료 기록 SQLite 경로 | `./processed_ids.sqlite3` |
+| `CRAWL_BATCH_CONCURRENCY` | 크롤 분석 동시 처리 수 | `5` |
+| `ARTIST_BATCH_CONCURRENCY` | 아티스트 추출 동시 처리 수 | `30` |
+| `BLOG_DRAFT_CONCURRENCY` | 블로그 초안 동시 처리 수 | `3` |
 
-이 서버가 외부에서 `https://llm.ticket-diary.com`으로 접근 가능해야 백엔드가
-요청을 보낼 수 있습니다. Cloudflare Tunnel(`cloudflared`)로 연결하면 인스턴스의
-실제 IP를 몰라도(또는 껐다 켜서 바뀌어도) 자동으로 재연결됩니다 — runpod이든
-나중에 다른 클라우드로 바뀌든 이 부분 코드는 그대로 두고 그 인스턴스에서
-`cloudflared` 데몬만 다시 띄우면 됩니다. 자세한 설정은 인프라 담당(백엔드팀)이
-진행합니다.
+동시 처리 수는 모두 같은 GPU를 나눠 쓰므로 합산된 부하를 고려해 낮게 시작해서 올립니다. 너무 높으면 vLLM이 메모리 부족으로 죽을 수 있고, GPU 메모리 24GB급에서는 일부 큰 포스터에서 실패한 적이 있으니 pod을 띄운 뒤 GPU 종류부터 확인하세요.
 
-## 로컬에서 먼저 테스트해보고 싶다면
+## 네트워크
 
-vLLM을 아직 안 띄운 상태여도(또는 `.env`의 `VLLM_BASE_URL`이 아직 안 맞는 상태여도)
-라우팅/인증만 먼저 확인하고 싶으면:
+백엔드가 `https://llm.ticket-diary.com`으로 이 서버에 접근합니다. Cloudflare Tunnel(`cloudflared`)로 연결하므로 인스턴스 IP가 바뀌어도 그 인스턴스에서 `cloudflared`만 다시 띄우면 됩니다.
+
+## 로컬 동작 확인
+
+vLLM 없이도 라우팅과 인증은 확인할 수 있습니다.
 
 ```bash
 curl -X POST http://localhost:8002/crawl-analyze \
@@ -73,6 +83,9 @@ curl -X POST http://localhost:8002/crawl-analyze \
   -d '[{"concert_id": "test-1", "concert_name": "테스트 공연", "screenshot_url": "https://example.com/a.png"}]'
 ```
 
-202는 정상적으로 바로 오고, vLLM 연결이 안 돼 있으면 실제 추론 시도에서만 실패
-로그가 서버 콘솔에 남습니다(백그라운드 처리라 요청 자체는 실패로 안 잡힘). vLLM까지
-띄운 뒤 실제로 정보가 잘 뽑히는지 확인하려면 실제 이미지 URL로 다시 보내보세요.
+202가 바로 오면 정상입니다. vLLM이 연결되지 않았다면 추론 단계에서만 실패 로그가 남습니다(백그라운드 처리). 실제 추출 결과는 진짜 이미지 URL로 보내 확인합니다.
+
+## 참고
+
+- `extract_poster.py`, `schema.py`는 LLM 담당이 관리하는 원본과 파일명을 같게 유지합니다. 로직을 고칠 때는 원본을 고치고 다시 옮겨야 두 곳이 어긋나지 않습니다.
+- 모델 출력 형태가 조금 달라도 `normalize.py`가 필드를 맞춰 줍니다. 예외가 나면 로그만 남기고 다음 배치에서 재시도됩니다.

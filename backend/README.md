@@ -424,4 +424,3 @@ Authorization: Bearer <access_token>
 - DB 스키마 변경은 항상 Alembic 마이그레이션으로 한다(`alembic revision --autogenerate -m "..."` 후 내용 확인).
 - 로그는 INFO 수준으로 stdout(journald)에 남는다. `httpx` 로그는 URL에 API 키가 섞일 수 있어 WARNING 이상만 출력한다.
 - 예매처(티켓링크·YES24·멜론) 크롤링은 서버 IP가 차단되어 있어, 이 사이트들은 로컬에서 미리 크롤한 결과(`scripts/yes24_melon_local_crawl.py`)를 쓴다.
-- 서버 배포·SSH·psql 명령은 저장소 `docs/SERVER_OPS.md`를 참고한다.

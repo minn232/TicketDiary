@@ -1,100 +1,111 @@
-# TicketDiary
+<h1 align="left">
+  <img src="assets/logo/app_icon.png" alt="" width="48" align="absmiddle">
+  TicketDiary
+</h1>
 
-## 시작하기
+공연 티켓을 스캔해 다이어리처럼 모아 두고, 공연 전에는 예상 셋리스트와 타임테이블을, 공연 후에는 셋리스트·감상 메모·결산을 남기는 앱입니다. Flutter 앱, FastAPI 백엔드, 별도 GPU 서버의 LLM 세 부분으로 이뤄집니다.
 
-### Flutter iOS 시뮬레이터 실행
+<p align="center">
+  <img src="assets/screenshots/diary.jpg" width="18%" alt="다이어리">
+  <img src="assets/screenshots/scan.jpg" width="18%" alt="티켓 스캔">
+  <img src="assets/screenshots/before.jpg" width="18%" alt="공연 전">
+  <img src="assets/screenshots/news.jpg" width="18%" alt="소식">
+  <img src="assets/screenshots/summary.jpg" width="18%" alt="결산">
+</p>
 
-저장소 루트에서 실행하면 iPhone 17 시뮬레이터를 부팅하고 앱을 빌드·실행합니다.
+| 디렉터리 | 내용 | 상세 문서 |
+|----------|------|-----------|
+| `Prontend/` | Flutter 앱(Android·iOS) | [Prontend/README.md](Prontend/README.md) |
+| `backend/` | FastAPI + PostgreSQL API 서버, 정기 배치, 관리자 페이지 | [backend/README.md](backend/README.md) |
+| `llm_server/` | 포스터·크롤 분석, 아티스트 추출, 블로그 초안 생성 서버(vLLM) | [llm_server/README.md](llm_server/README.md) |
+| `scripts/`, `ble_rssi_probe/` | 개발용 보조 스크립트, BLE 신호 측정 도구 | |
 
-```bash
-(cd Prontend && open -a Simulator && xcrun simctl bootstatus "iPhone 17" -b && flutter run -d "iPhone 17" --dart-define-from-file=env.local.json)
-```
-
-`Prontend/env.local.json`이 필요하며, `API_BASE_URL`을 `https://ticket-diary.com/api/v1`로 설정합니다.
-
-### 1. 가상환경 생성 및 패키지 설치
-
-```bash
-python -m venv .venv
-.venv\Scripts\activate       # Windows
-source .venv/bin/activate    # macOS/Linux
-
-pip install -r requirements.txt
-```
-
-### 2. 환경변수 설정
-
-`backend/.env.example`을 복사해 `backend/.env`를 만들고 값을 채웁니다.
-
-```bash
-cp backend/.env.example backend/.env
-```
-
-| 변수 | 설명 |
-|------|------|
-| `DATABASE_URL` | PostgreSQL 비동기 URL (`postgresql+asyncpg://...`) |
-| `SYNC_DATABASE_URL` | PostgreSQL 동기 URL (Alembic용) |
-| `SECRET_KEY` | JWT 서명 키 |
-| `KAKAO_REST_API_KEY` | 카카오 로그인 REST API 키 |
-
-### 3. DB 마이그레이션
-
-```bash
-cd backend
-alembic upgrade head
-```
-
-### 4. 서버 실행
-
-```bash
-cd backend
-uvicorn app.main:app --reload
-```
-
-서버 실행 후 API 문서: http://localhost:8000/docs
+- 운영 API: `https://ticket-diary.com/api/v1`
+- 개인정보 처리방침: `https://ticket-diary.com/privacy`
 
 ---
 
-## 테스트
+## 주요 기능
 
-### 블로그 공유 UI (프런트엔드 준비)
+- **티켓 스캔**: 카메라로 티켓을 찍으면 공연명·날짜·장소·좌석을 읽어 다이어리에 붙입니다(Google Vision OCR). 2일권·3일권은 같은 공연으로 묶습니다.
+- **다이어리**: 티켓을 종이 다이어리 형태로 모아 보고, 페이지를 넘기며 지난 공연과 다가오는 공연을 확인합니다.
+- **공연 전**: 예상 셋리스트, 페스티벌 타임테이블, 예매처 바로가기, 곡 미리듣기.
+- **공연 후**: 실제 셋리스트, 감상 메모와 사진, 공연 결산(지도·통계), 카카오·인스타그램 공유.
+- **소식**: 관심 아티스트와 비슷한 아티스트의 공연 소식, 찜하기.
+- **주변 친구 연결**: 폰을 맞대거나 흔들어 일회용 카드로 친구와 연결합니다(BLE).
+- **알림**: 공연·티켓 푸시 알림과 알림함.
+- **계정**: 게스트로 시작해 카카오 로그인으로 데이터를 옮길 수 있고, 회원 탈퇴를 지원합니다.
 
-공연 후 페이지 → 공유 → **블로그 공유**에서 네이버 앱 내부 브라우저로 글쓰기 페이지를 엽니다. 앱이 없거나 실행에 실패하면 기본 브라우저로 연결합니다. 네이버 로그인 상태에 따라 로그인이 먼저 필요합니다.
+---
 
-현재 자동 작성 백엔드는 미연결 상태라 준비 중 안내를 표시하며 기존 클립보드를 변경하지 않습니다. 추후 `showConcertAfterShareSheet`의 `loadBlogDraft`에 글을 반환하는 비동기 함수를 연결하면, 전달된 글을 클립보드에 복사한 후 네이버로 이동합니다. 사용자는 본문에 붙여넣고 직접 발행합니다. 로그인 후 편집기 이동은 실제 기기에서 확인이 필요합니다.
+## 기술 스택
+
+| 영역 | 사용 기술 |
+|------|-----------|
+| 앱 | Flutter(Dart), Android·iOS |
+| 백엔드 | Python, FastAPI, SQLAlchemy(async), Alembic, APScheduler |
+| DB·저장소 | PostgreSQL, AWS S3 |
+| 인증·알림 | JWT, 카카오 로그인, Firebase Cloud Messaging |
+| 외부 데이터 | KOPIS, Setlist.fm, MusicBrainz, ListenBrainz, iTunes, Google Cloud Vision |
+| LLM | vLLM, Qwen2.5-VL-7B (RunPod GPU) |
+| 배포 | AWS EC2, Cloudflare |
+
+## 팀
+
+| 담당 | 역할 |
+|------|------|
+| scj7565 | 백엔드, DB, 서버 운영, 앱 연동 |
+| gamza | Flutter 앱, CI 설정 |
+| minn232 | LLM 서버(포스터·아티스트 추출) |
+
+---
+
+## 구조
+
+```
+Flutter 앱 ──HTTPS──▶ FastAPI 백엔드 ──▶ PostgreSQL
+                          │  ├─ KOPIS, Setlist.fm, MusicBrainz, ListenBrainz, iTunes (공연·셋리스트·아티스트 데이터)
+                          │  ├─ Google Cloud Vision (티켓 OCR)
+                          │  ├─ AWS S3 (이미지), Firebase FCM (푸시)
+                          │  └─ 정기 배치(APScheduler)
+                          └──▶ LLM 서버(RunPod GPU, Qwen2.5-VL) ──웹훅──▶ 백엔드
+```
+
+- 앱은 로그인 없이 쓰는 게스트 모드와 카카오 로그인을 지원합니다. 게스트 데이터는 기기에 저장되고, 로그인하면 서버로 옮겨집니다.
+- LLM 연동은 현재 **꺼져 있습니다**(GPU 비용). 백엔드 코드와 웹훅은 남아 있고, 크롤·아티스트 추출·블로그 초안 배치만 `backend/app/batch/scheduler.py`에서 주석 처리되어 있습니다. 그동안 아티스트 정보는 관리자 페이지에서 직접 채웁니다. 다시 켜는 절차는 [llm_server/README.md](llm_server/README.md)와 [backend/README.md](backend/README.md)를 보세요.
+
+---
+
+## 빠른 시작
+
+### 백엔드
 
 ```bash
 cd backend
-pytest -v
+python -m venv .venv
+.venv\Scripts\activate           # Windows
+source .venv/bin/activate        # macOS/Linux
+pip install -r requirements.txt
+cp .env.example .env             # 값 채우기(변수 설명은 backend/README.md 3.2)
+alembic upgrade head
+uvicorn app.main:app --reload
 ```
 
-### Android 휴대폰 푸시 알림 설정
+`APP_DEBUG=true`이면 http://localhost:8000/docs 에서 API 문서를 볼 수 있습니다. 테스트는 `pytest`이며, 시작할 때 **로컬 DB의 모든 테이블을 비웁니다**. `DATABASE_URL` 호스트가 `localhost`가 아니면 실행을 중단합니다.
 
-앱 사용 중 FCM 알림은 Android 알림 패널에 표시합니다. 백그라운드에서는 FCM SDK가 표시하며, 두 경로는 `ticket_diary_updates` 채널(공연·티켓 알림)을 공유합니다. 알림을 누르면 시작 화면과 최초 계정 선택이 끝난 뒤 알림함을 엽니다. 현재 서버 메시지는 제목·본문만 있으므로 특정 티켓으로 바로 이동하지 않습니다. Firebase 콘솔의 테스트 메시지는 서버 알림함 데이터에 저장되지 않으므로 알림함이 비어 있을 수 있습니다.
-
-개발자가 준비할 것:
-
-1. 백엔드와 같은 Firebase 프로젝트에 Android 앱 `com.example.ticketdiary`를 등록합니다(현재 applicationId).
-2. 내려받은 `google-services.json`을 `Prontend/android/app/google-services.json`에 둡니다. 이 파일은 Git 제외 대상입니다. 서버용 서비스 계정 비밀키는 앱에 넣지 않습니다.
-3. 백엔드 담당자에게 Firebase Admin 인증 설정과 알림 발송 스케줄러의 운영 여부를 확인합니다. 이번 구현은 백엔드를 변경하지 않습니다.
-4. USB 디버깅을 켠 Android 기기에서 실행하고 알림 권한을 허용합니다. Android 13 이상은 런타임 알림 권한이 필요합니다. 설정 → 알림의 상태 행을 누르면 휴대폰 알림 설정을 열 수 있습니다. 앱/채널 알림 차단과 방해금지 설정도 확인합니다.
+### 앱
 
 ```bash
 cd Prontend
-flutter devices
-flutter run -d <안드로이드_기기_ID> --dart-define-from-file=env.local.json
+cp env.example.json env.local.json     # API_BASE_URL 수정(최초 1회, 기존 파일은 덮어쓰지 않음)
+flutter pub get
+flutter run -d <기기_ID> --dart-define-from-file=env.local.json
 ```
 
-`env.local.json`은 별도로 준비한 실제 개발 환경 파일 경로를 사용합니다. 네이티브 코드가 추가되어 Hot Reload 대신 앱을 다시 빌드해야 합니다.
+- `API_BASE_URL`을 넘기지 않으면 `http://localhost:8000/api/v1`입니다. 실제 휴대폰에서는 접근 가능한 서버 주소를 써야 합니다(운영 서버는 `https://ticket-diary.com/api/v1`).
+- iOS 시뮬레이터 예: `(cd Prontend && open -a Simulator && flutter run -d "iPhone 17" --dart-define-from-file=env.local.json)`
+- 검사: `flutter analyze --no-pub`, `flutter test --no-pub`
 
-실기기 검증 순서:
+### LLM 서버
 
-- Firebase 설정 후 앱을 실행하여 설정의 상태가 “휴대폰 알림이 켜져 있어요”인지 확인합니다. 이 상태는 권한·토큰 등록 확인이며 서버의 실제 발송 성공을 보장하지 않습니다.
-- 디버거에서 `await FirebaseMessaging.instance.getToken()`으로 해당 기기의 토큰을 확인하고 Firebase 콘솔의 테스트 메시지 대상으로 입력합니다. 토큰을 공개 저장소에 올리지 않습니다.
-- 앱을 사용 중일 때: 알림 패널 표시 → 탭 → 알림함 열림 확인.
-- 홈 버튼으로 앱을 내렸을 때: 시스템 알림 표시 → 탭 → 알림함 열림 확인.
-- 앱 프로세스가 없는 상태: 알림 탭 → 스플래시 종료 후 알림함 확인. Android 설정의 “강제 종료”는 별개이며, 다시 앱을 실행하기 전에는 수신이 제한될 수 있습니다.
-- 권한을 끄거나 채널을 차단한 뒤 앱으로 돌아와 상태 표시 확인. 다시 허용하면 복귀 시 토큰을 재등록합니다.
-- 실제 서버 알림으로 목록 갱신 및 읽음·삭제·티켓 이동을 별도 확인합니다.
-
-토큰 발급/등록 실패는 최대 5회(15초씩 증가하는 간격) 재시도하며, 앱 복귀 시 다시 시도합니다. 계정 변경 후에는 현재 계정에 재등록합니다. iOS 푸시는 이번 작업 대상이 아닙니다.
+GPU 서버에서 vLLM(8000번)과 FastAPI 래퍼(8002번)를 띄웁니다. 자세한 절차는 [llm_server/README.md](llm_server/README.md)입니다.
