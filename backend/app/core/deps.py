@@ -13,6 +13,7 @@ from app.core.database import get_db
 from app.core.security import verify_token
 from app.models.user import User
 from app.services.auth import get_user_by_id
+from app.services.apple_auth import ensure_apple_access
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,8 @@ async def get_current_user(
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="존재하지 않는 유저입니다.")
 
+    await ensure_apple_access(db, user)
+
     # 유저 조회만 한 읽기 트랜잭션을 닫아 연결을 풀에 돌려줌 - 안 닫으면 요청이 외부 API(OCR/KOPIS 등)를
     # 기다리는 내내 연결을 쥠. 아직 쓴 게 없어 안전, expire_on_commit=False라 user 객체도 그대로
     await db.commit()
@@ -66,6 +69,8 @@ async def get_optional_user(
     if user is None:
         return None
 
+    await ensure_apple_access(db, user)
+    await db.commit()
     return user
 
 
@@ -129,6 +134,11 @@ def _check_rate_limit(key: str, max_calls: int, period_seconds: float) -> float:
         )
     hits.append(now)
     return now
+
+
+async def rate_limit_apple_login(request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(f"apple_login:{client_ip}", max_calls=60, period_seconds=3600)
 
 
 # 게스트 로그인(device_id) 브루트포스 방지: IP당 시간당 20회. 프론트 device_id는 uuid v4라 추측은

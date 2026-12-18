@@ -17,8 +17,9 @@ void main() {
                 enableDrag: false,
                 isScrollControlled: true,
                 builder: (_) => FirstLaunchChoiceSheet(
-                  onKakaoLogin: (_) async =>
-                      throw const KakaoLoginCancelledException(),
+                  onKakaoLogin: (_) async {
+                    throw const KakaoLoginCancelledException();
+                  },
                   onComplete: () async {
                     completed++;
                   },
@@ -38,6 +39,10 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
     expect(find.byType(FirstLaunchChoiceSheet), findsOneWidget);
+    expect(
+      find.text('Apple로 로그인'),
+      findsNothing,
+    ); // Android keeps existing options.
     await tester.tap(find.text('카카오로 로그인'));
     await tester.pumpAndSettle();
     expect(completed, 0);

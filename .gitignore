@@ -61,3 +61,6 @@ backend/out/
 
 # 내부 문서
 docs/
+
+# Apple authentication / APNs private keys
+*.p8

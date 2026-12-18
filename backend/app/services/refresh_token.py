@@ -43,6 +43,9 @@ async def rotate_refresh_token(db: AsyncSession, token: str) -> tuple[User, str]
     if user is None:
         raise HTTPException(status_code=401, detail="존재하지 않는 유저입니다.")
 
+    from app.services.apple_auth import ensure_apple_access
+    await ensure_apple_access(db, user)
+
     stored.revoked = True
     new_token = await issue_refresh_token(db, user.id, commit=False)
     await db.commit()

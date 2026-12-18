@@ -1056,7 +1056,7 @@ class _LoginStatusBanner extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        isGuest ? '눌러서 카카오로 로그인' : '카카오 계정',
+                        isGuest ? '눌러서 로그인 방식 선택' : AuthService.instance.providerLabel,
                         style: TextStyle(
                           fontSize: context.sp(12),
                           fontWeight: FontWeight.w600,

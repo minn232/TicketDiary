@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import '../services/api_client.dart';
+import '../services/apple_login_controller.dart';
 import '../services/auth_service.dart';
 import '../services/guest_migration_service.dart';
 import '../services/kakao_login_controller.dart';
 import '../services/local_ticket_store.dart';
 import '../services/ticket_service.dart';
+import 'apple_login_button.dart';
 import 'local_profile_editor.dart';
 import 'paper_style.dart';
 import 'responsive_text.dart';
@@ -56,6 +58,8 @@ class _MemberSettingsSheetState extends State<MemberSettingsSheet> {
       if (successMessage != null) _showMessage(successMessage);
     } on AlreadyKakaoUserException {
       await _showAlertDialog('로그인 실패', '이미 다른 계정으로 가입된 카카오 계정이에요.');
+    } on AppleLoginCancelledException {
+      // Cancellation leaves the guest account and records intact.
     } on KakaoLoginCancelledException {
       // 사용자가 웹뷰를 닫거나 카카오 로그인 자체를 취소한 경우: 상태
       // 변화가 없으므로(토큰 미저장) 별도 알림 없이 조용히 원래 화면으로 복귀합니다.
@@ -161,6 +165,28 @@ class _MemberSettingsSheetState extends State<MemberSettingsSheet> {
     );
   }
 
+  Future<void> _loginWithAppleFlow() async {
+    var migrate = false;
+    if (_auth.hasActiveGuestSession && await _hasGuestDataToMigrate()) {
+      if (!mounted) return;
+      final choice = await _showMigrationChoiceDialog(provider: 'Apple');
+      if (choice == null || !mounted) return;
+      migrate = choice == _MigrationChoice.migrate;
+    }
+    if (!mounted) return;
+    await AppleLoginController.instance.login(migrateFromGuest: migrate);
+    if (migrate) {
+      final result = await GuestMigrationService.instance.migrateLocalTickets();
+      _showMessage(
+        result.hasFailures
+            ? '로그인됐어요. 옮기지 못한 ${result.failedCount}개 기록은 기기에 보관했어요.'
+            : '게스트 기록을 유지하고 Apple 계정으로 로그인했어요.',
+      );
+    } else {
+      _showMessage('Apple 계정으로 로그인했어요.');
+    }
+  }
+
   // [백엔드 수정]
   // 게스트도 서버에 티켓을 저장하므로(TicketService 참고) 옮길 데이터가
   // 있는지 로컬 티켓뿐 아니라 서버 티켓 개수도 같이 확인함.
@@ -180,14 +206,16 @@ class _MemberSettingsSheetState extends State<MemberSettingsSheet> {
   }
 
   /// 게스트로 저장해둔 데이터를 카카오 계정으로 가져올지 물어보는 확인창.
-  Future<_MigrationChoice?> _showMigrationChoiceDialog() {
+  Future<_MigrationChoice?> _showMigrationChoiceDialog({
+    String provider = '카카오',
+  }) {
     // 데이터를 잃을 수 있는 선택이라 무게를 나눔: 옮기기(주) / 삭제하기(빨간 글자) / 취소(흐림)
     return showPaperDialog<_MigrationChoice>(
       context,
       title: '게스트로 남긴 기록을 옮길까요?',
       message:
           '게스트로 쓰면서 추가한 티켓이 있어요.\n'
-          '카카오 계정으로 그대로 옮길까요?\n\n'
+          '$provider 계정으로 그대로 옮길까요?\n\n'
           '옮기지 않으면 이 티켓은 게스트로 돌아갔을 때만 볼 수 있어요.',
       tapeTint: PaperColors.tapeMustard,
       actions: const [
@@ -238,7 +266,7 @@ class _MemberSettingsSheetState extends State<MemberSettingsSheet> {
     final currentUser = _auth.currentUser;
 
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
         // 버튼이 작아져 시트 폭을 안 잡아주므로 직접 꽉 채움
         child: Column(
@@ -269,14 +297,21 @@ class _MemberSettingsSheetState extends State<MemberSettingsSheet> {
             else
               _ProfileRow(isGuest: isGuest, nickname: currentUser?.nickname),
             const SizedBox(height: 24),
-            if (isGuest)
+            if (isGuest) ...[
               SizedBox(
                 width: double.infinity,
                 child: _KakaoLoginButton(
                   onTap: _busy ? null : _loginWithKakao,
                   busy: _busy,
                 ),
-              )
+              ),
+              const SizedBox(height: 10),
+              if (AppleLoginController.isSupported)
+                AppleLoginButton(
+                  enabled: !_busy,
+                  onPressed: () => _runGuarded(_loginWithAppleFlow),
+                ),
+            ]
             // 되돌리기 어려운 동작이라 큰 주 버튼 대신 작은 테두리 버튼
             else
               Center(
@@ -297,6 +332,7 @@ class _MemberSettingsSheetState extends State<MemberSettingsSheet> {
 /// 종류를 붙여 보여줍니다. 게스트면 아직 계정이 연결되지 않았음을 알리는
 /// 빨간 느낌표 도장이 뜹니다.
 class _ProfileRow extends StatelessWidget {
+  String get _authProviderLabel => AuthService.instance.providerLabel;
   final bool isGuest;
   final String? nickname;
 
@@ -306,7 +342,9 @@ class _ProfileRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = isGuest
         ? '게스트로 쓰는 중'
-        : (nickname != null && nickname!.isNotEmpty ? nickname! : '카카오 계정');
+        : (nickname != null && nickname!.isNotEmpty
+              ? nickname!
+              : _authProviderLabel);
 
     return Column(
       children: [
@@ -351,7 +389,7 @@ class _ProfileRow extends StatelessWidget {
         ),
         const SizedBox(height: 3),
         Text(
-          isGuest ? '아직 계정이 연결되지 않았어요' : '카카오 계정으로 로그인했어요',
+          isGuest ? '아직 계정이 연결되지 않았어요' : '$_authProviderLabel으로 로그인했어요',
           style: TextStyle(
             fontSize: context.sp(12),
             fontWeight: FontWeight.w600,

@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/kakao_login_controller.dart';
+import '../services/apple_login_controller.dart';
+import '../services/api_client.dart';
+import 'apple_login_button.dart';
 import 'paper_style.dart';
 
 /// 선택을 완료하기 전에는 바깥 터치·드래그·시스템 뒤로가기로 닫히지 않습니다.
@@ -10,9 +13,11 @@ class FirstLaunchChoiceSheet extends StatefulWidget {
     super.key,
     required this.onKakaoLogin,
     required this.onComplete,
+    this.onAppleLogin,
   });
   final Future<void> Function(BuildContext context) onKakaoLogin;
   final Future<void> Function() onComplete;
+  final Future<void> Function()? onAppleLogin;
 
   static const preferenceKey = 'first_launch_account_choice';
 
@@ -49,7 +54,7 @@ class _FirstLaunchChoiceSheetState extends State<FirstLaunchChoiceSheet> {
   bool _busy = false;
   String? _error;
 
-  Future<void> _choose({required bool kakao}) async {
+  Future<void> _choose({bool kakao = false, bool apple = false}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -57,8 +62,16 @@ class _FirstLaunchChoiceSheetState extends State<FirstLaunchChoiceSheet> {
     });
     try {
       if (kakao) await widget.onKakaoLogin(context);
+      if (apple) {
+        await (widget.onAppleLogin?.call() ??
+            AppleLoginController.instance.login(migrateFromGuest: false));
+      }
       await widget.onComplete();
       if (mounted) Navigator.of(context).pop();
+    } on AppleLoginCancelledException {
+      // Keep the choice sheet and guest session on cancellation.
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _error = error.message);
     } on KakaoLoginCancelledException {
       // 취소하면 선택창을 유지합니다.
     } catch (_) {
@@ -88,7 +101,7 @@ class _FirstLaunchChoiceSheetState extends State<FirstLaunchChoiceSheet> {
             ),
             const SizedBox(height: 12),
             const Text(
-              '카카오 계정으로 로그인하거나\n게스트로 다이어리를 시작할 수 있어요.',
+              '계정으로 로그인하거나\n게스트로 다이어리를 시작할 수 있어요.',
               style: TextStyle(
                 fontSize: 14,
                 height: 1.6,
@@ -105,6 +118,13 @@ class _FirstLaunchChoiceSheetState extends State<FirstLaunchChoiceSheet> {
               onPressed: _busy ? null : () => _choose(kakao: true),
               child: const Text('카카오로 로그인'),
             ),
+            const SizedBox(height: 10),
+            if (AppleLoginController.isSupported)
+              AppleLoginButton(
+                enabled: !_busy,
+                height: 50,
+                onPressed: () => _choose(apple: true),
+              ),
             const SizedBox(height: 10),
             OutlinedButton(
               style: OutlinedButton.styleFrom(

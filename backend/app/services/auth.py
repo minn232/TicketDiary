@@ -32,8 +32,8 @@ async def guest_login(db: AsyncSession, device_id: str) -> User:
 
     if user is not None:
         # 이미 카카오 계정으로 마이그레이션된 경우
-        if user.role == UserRole.KAKAO_USER:
-            raise HTTPException(status_code=403, detail="이미 카카오 계정으로 연동된 기기입니다.")
+        if user.role != UserRole.GUEST:
+            raise HTTPException(status_code=403, detail="이미 로그인 계정으로 연동된 기기입니다.")
         return user
 
     user = User(guest_token=guest_token, role=UserRole.GUEST)
@@ -127,6 +127,13 @@ async def migrate_to_kakao(db: AsyncSession, current_user: User, code: str) -> U
     if result.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="이미 가입된 카카오 계정입니다.")
 
+    # Apple and Kakao upgrades must not overwrite each other during concurrent requests.
+    result = await db.execute(select(User).where(User.id == current_user.id)
+                              .with_for_update().execution_options(populate_existing=True))
+    current_user = result.scalar_one()
+    if current_user.role != UserRole.GUEST:
+        raise HTTPException(status_code=409, detail="이미 다른 계정으로 전환되었어요. 다시 로그인해 주세요.")
+
     # 카카오 계정으로 업데이트. 프로필은 비어 있을 때만 카카오 값으로 채움 - 게스트일 때 앱에서 바꾼
     # 닉네임/이미지를 전환하면서 덮어쓰지 않기 위함(kakao_login과 같은 정책)
     profile = user_info.get("kakao_account", {}).get("profile", {})
@@ -171,6 +178,11 @@ async def _unlink_kakao(kakao_id: str) -> None:
 # 회원 탈퇴 - DB는 cascade로 지워지지만 S3 사진은 안 지워져서(공개 URL로 남음) 커밋 뒤 따로 정리.
 # 카카오 연결 끊기도 DB 삭제가 끝난 뒤에 함(끊기 실패가 탈퇴를 막지 않게)
 async def delete_account(db: AsyncSession, user: User) -> None:
+    if user.role == UserRole.APPLE_USER:
+        from app.services.apple_auth import revoke_apple_access
+        # Keep encrypted credentials and the account if Apple is temporarily unavailable,
+        # so the user can retry deletion and we can still revoke their authorization.
+        await revoke_apple_access(user)
     image_urls = await list_user_image_urls(db, user.id)
     kakao_id = user.kakao_id
     await db.delete(user)

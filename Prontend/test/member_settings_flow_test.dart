@@ -26,13 +26,21 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('카카오로 로그인'), findsOneWidget);
-    expect(find.byType(LocalProfileEditor), findsNothing);
+    expect(find.byType(LocalProfileEditor), findsOneWidget);
+    expect(
+      tester
+          .widget<LocalProfileEditor>(find.byType(LocalProfileEditor))
+          .isGuest,
+      isTrue,
+    );
+    expect(find.text('Apple로 로그인'), findsNothing); // iOS-only native login
     guest = false;
     await tester.runAsync(() => AuthService.instance.refreshCurrentUser());
     await tester.pumpAndSettle();
     expect(find.byType(LocalProfileEditor), findsOneWidget);
     expect(find.text('닉네임'), findsOneWidget);
     expect(find.text('카카오로 로그인'), findsNothing);
+    expect(find.text('Apple로 로그인'), findsNothing);
     await tester.tap(find.text('로그아웃'));
     await tester.pumpAndSettle();
     expect(find.text('로그아웃할까요?'), findsOneWidget);

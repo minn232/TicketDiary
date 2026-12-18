@@ -56,9 +56,27 @@ flutter run -d "기기_ID" --dart-define-from-file=env.local.json
 
 ### iOS
 
-- iOS 푸시는 아직 설정하지 않았습니다. `GoogleService-Info.plist`와 APNs 키 등록, Push Notifications capability가 필요합니다.
+- 최소 지원 버전은 iOS 15입니다. UIScene 시작 시 APNs 등록/초기 알림 조회 문제를 수정한 `firebase_messaging` 16.7.1 이상(16.x)과 `firebase_core` 4.15.2 이상(4.x)을 사용합니다.
+- 초기 알림 조회는 권한 요청·토큰 등록과 독립적으로 처리하며, Firebase 연결 요청이 응답하지 않으면 시간 제한 후 재시도합니다.
+- AppDelegate에서 엔진 생성 전에 알림 delegate를 연결하고, APNs 토큰 환경은 실제 서명 프로파일에서 판별합니다. 개발 서명으로 설치한 Release 빌드도 Sandbox를 사용합니다.
+- iOS 푸시 권한 확인, APNs 준비 후 FCM 토큰 등록, 앱 실행 중 표시, 푸시 탭 이동을 지원합니다. Firebase/APNs 외부 설정은 아래 절차로 준비해야 실제로 수신됩니다.
 - Sign in with Apple은 아직 구현하지 않았습니다. 추가하려면 Runner에 capability를 켜고 백엔드 Apple 로그인 API와 함께 붙입니다.
 - `Info.plist`에는 카메라, 사진 라이브러리, 블루투스 사용 문구가 있습니다.
+
+#### iOS 푸시 연결
+
+1. Apple Developer Program 팀과 최종 Bundle ID를 확정합니다. 현재 Runner는 `com.TicketDiary.TicketDiary`입니다. Firebase와 Apple App ID도 같은 값을 사용해야 합니다.
+2. 백엔드와 같은 Firebase 프로젝트에 iOS 앱을 등록하고 `GoogleService-Info.plist`를 `ios/Runner/`에 둡니다. **Copy Firebase Configuration** 빌드 단계가 자동으로 앱에 포함하므로 Xcode의 Copy Bundle Resources에 중복 추가하지 않습니다. Bundle ID가 다르면 빌드가 실패하며, 파일이 없으면 경고와 함께 푸시 없는 빌드가 가능합니다.
+3. Apple Developer에서 APNs 인증 키를 준비하고 Firebase 프로젝트 설정 → Cloud Messaging → iOS 앱에 `.p8`, Key ID, Team ID를 등록합니다. 테스트/배포 환경에 맞는 키를 설정합니다. `.p8`이나 서버용 서비스 계정 키는 앱·저장소에 넣지 않습니다.
+4. `ios/Runner.xcworkspace`를 열고 Signing & Capabilities에서 유료 개발자 Team과 서명을 확인합니다. Push Notifications, Background Modes(fetch/remote-notification), Runner.entitlements는 코드에 반영되어 있습니다. Apple App ID에도 푸시를 활성화하고 프로비저닝 프로필을 갱신해야 합니다. 개발용 entitlements의 `aps-environment`는 development이며, 배포 아카이브/내보내기 시 프로필에 맞는 production 서명이 적용됐는지 확인합니다.
+5. 실제 iPhone에서 앱을 실행하고 알림을 허용합니다. APNs 등록이 늦으면 제한된 횟수로 재시도하며, 앱에 돌아오면 권한과 토큰을 다시 확인합니다. 거부한 경우 설정 화면의 알림 상태를 눌러 iOS 앱 설정에서 허용합니다.
+6. Firebase 테스트 메시지로 실행 중/백그라운드/잠금 화면 수신과 탭 이동을 확인한 뒤 서버 예약 알림도 확인합니다. 제목·본문만 있는 푸시는 알림함으로, `data`에 `type`, `ticket_id`/`concert_id`가 있는 푸시는 해당 화면으로 이동합니다. `notification_id`가 있으면 읽음 처리합니다. 현재 서버 발송 코드는 제목·본문만 전송하므로 상세 이동에는 별도 서버 수정이 필요합니다.
+
+사용 중인 `firebase_messaging`이 권한·APNs 등록·수신을 담당하며 iOS에서는 Android 전용 `show`/`enabled`/`consumeTap` 채널을 호출하지 않습니다. iOS의 `settings` 채널만 AppDelegate에서 처리합니다. 자동 delegate 연결(`FirebaseAppDelegateProxyEnabled`)은 켜 둡니다. 현재는 표시형 푸시를 지원하며, data-only 백그라운드 작업이나 앱 아이콘의 안 읽은 개수 동기화는 별도 구현 대상입니다.
+
+기기별 체크: 권한 거부 → 설정에서 재허용, 토큰 갱신, 계정 변경, 로그아웃 후 수신 여부도 확인합니다. 서버는 아직 계정당 FCM 토큰 하나만 저장하므로 다중 기기 지원에는 서버 변경이 필요합니다.
+
+공식 안내: [Flutter FCM 설정](https://firebase.google.com/docs/cloud-messaging/flutter/get-started), [권한·수신·클릭 처리](https://firebase.google.com/docs/cloud-messaging/flutter/receive-messages).
 
 ## 앱 아이콘
 
@@ -86,3 +104,12 @@ python3 tool/check_coverage.py
 `lib/`의 모든 Dart 파일을 포함해 전체 테스트를 실행하고, 폴더별 라인 커버리지를 출력합니다. 테스트가 직접 불러오지 않는 파일도 분모에 포함하기 위해 임시 import 테스트를 만들고 실행 후 제거합니다. 결과는 `coverage/lcov.info`에 저장됩니다. Android/iOS 네이티브 코드는 포함하지 않습니다.
 
 기본 기준은 70%이며 `--minimum 75`처럼 변경할 수 있습니다. 테스트 실패, 측정에서 누락된 파일, 기준 미달 중 하나라도 있으면 명령은 실패 상태로 종료합니다. 테스트가 실패해도 보고서가 생성되면 수치는 출력하되, 실패한 테스트에서 실행된 줄도 포함됨을 표시합니다.
+
+### Apple 로그인 (iOS)
+
+iOS에 네이티브 Apple 로그인 버튼과 서버 인증 연결을 추가했습니다. 첫 실행 선택창과
+설정 → 회원 설정에서 이용하며 게스트 기록 이전, 로그인 취소, 로그아웃과 회원탈퇴를 처리합니다.
+Android의 로그인 선택지는 게스트·카카오를 유지합니다.
+
+서버의 Apple 키 설정, DB 마이그레이션, Apple Developer capability 활성화가 먼저 필요합니다.
+배포 순서와 실기기 검증 항목은 [Apple 로그인 배포 안내](../backend/APPLE_LOGIN.md)를 참고하세요.

@@ -1,25 +1,30 @@
 import uuid
 import enum
 
-from sqlalchemy import Column, String, Boolean, Enum as SAEnum, text
+from sqlalchemy import Column, String, Boolean, DateTime, Enum as SAEnum, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
 
 
-# 유저 로그인 방식 (카카오 계정 / 게스트)
+# 유저 로그인 방식 (카카오 / Apple / 게스트)
 class UserRole(str, enum.Enum):
     KAKAO_USER = "kakao_user"
+    APPLE_USER = "apple_user"
     GUEST = "guest"
 
 
-# 유저 계정 (카카오 로그인/게스트 로그인 공용 - role로 구분)
+# 유저 계정 (role로 로그인 방식 구분)
 class User(Base):
     __tablename__ = "users"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     kakao_id = Column(String, unique=True, nullable=True, index=True)
+    apple_id = Column(String, unique=True, nullable=True, index=True)
+    apple_refresh_token = Column(String, nullable=True)  # encrypted at rest
+    apple_verified_at = Column(DateTime(timezone=True), nullable=True)
+    apple_revoked = Column(Boolean, nullable=False, server_default=text("false"), default=False)
     guest_token = Column(String, unique=True, nullable=True, index=True)
     nickname = Column(String, nullable=True)
     profile_image_url = Column(String, nullable=True)

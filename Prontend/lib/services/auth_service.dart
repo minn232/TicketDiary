@@ -279,6 +279,33 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  Future<Map<String, dynamic>> fetchAppleChallenge() =>
+      _client.get('/auth/apple/challenge');
+
+  Future<void> completeAppleLogin({
+    required String code,
+    required String challenge,
+    String? fullName,
+    required bool migrateFromGuest,
+  }) async {
+    final json = await _client.post(
+      migrateFromGuest ? '/auth/apple/migrate' : '/auth/apple',
+      body: {
+        'code': code,
+        'challenge': challenge,
+        if (fullName != null && fullName.isNotEmpty) 'full_name': fullName,
+      },
+      // An Apple authorization code is single use. Never replay it on a 401.
+      allowAuthRetry: false,
+    );
+    await _saveTokens(AuthTokens.fromJson(json));
+    await refreshCurrentUser();
+    unawaited(FcmService.instance.registerForCurrentUser());
+  }
+
+  String get providerLabel =>
+      (_currentUser?.role ?? role) == 'apple_user' ? 'Apple 계정' : '카카오 계정';
+
   /// `/auth/me`를 다시 조회해 [currentUser]를 갱신합니다.
   Future<void> refreshCurrentUser() async {
     final json = await _client.get('/auth/me');
@@ -298,7 +325,6 @@ class AuthService extends ChangeNotifier {
   Future<void> deleteAccount() async {
     await _client.delete('/auth/me');
     await _clearTokens();
-    notifyListeners();
     try {
       await _loginAsGuest();
     } catch (_) {
@@ -428,6 +454,7 @@ class AuthService extends ChangeNotifier {
       _storage.delete(key: _userIdKey),
       _storage.delete(key: _roleKey),
     ]);
+    notifyListeners();
   }
 
   /// 게스트 로그인 식별에 쓰는 기기 고유값. 앱을 재설치하기 전까지는 같은 값을

@@ -22,6 +22,18 @@ class KakaoLoginRequest(BaseModel):
     code: str
 
 
+class AppleLoginRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=4096)
+    challenge: str = Field(min_length=1, max_length=2048)
+    # Display name only: never used to identify or link accounts.
+    full_name: str | None = Field(default=None, max_length=200)
+
+
+class AppleChallengeResponse(BaseModel):
+    nonce: str
+    challenge: str
+
+
 class RefreshTokenRequest(BaseModel):
     # 액세스 토큰 재발급 / 로그아웃 요청 공용 (리프레시 토큰 원문 전달)
     refresh_token: str

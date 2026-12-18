@@ -35,12 +35,15 @@ class GuestMigrationService {
   static final GuestMigrationService instance = GuestMigrationService._();
 
   Future<GuestMigrationResult> migrateGuestDataToKakao(String code) async {
-    final localTickets = await LocalTicketStore.instance.listTickets();
-
     // 토큰이 카카오 계정으로 바뀌는 순간부터 TicketService/UploadService는
     // 자동으로 백엔드를 바라보게 됩니다(AuthService.isGuest가 false가 됨).
     await AuthService.instance.completeKakaoLogin(code, migrateFromGuest: true);
 
+    return migrateLocalTickets();
+  }
+
+  Future<GuestMigrationResult> migrateLocalTickets() async {
+    final localTickets = await LocalTicketStore.instance.listTickets();
     final ticketService = TicketService();
     final uploadService = BackendUploadService();
 
@@ -91,7 +94,9 @@ class GuestMigrationService {
           await ticketService.updateTicket(
             created.id,
             review: ticket.review,
-            concertPhotoUrls: uploadedPhotoUrls.isEmpty ? null : uploadedPhotoUrls,
+            concertPhotoUrls: uploadedPhotoUrls.isEmpty
+                ? null
+                : uploadedPhotoUrls,
             isFirstDay: ticket.isFirstDay,
             isLastDay: ticket.isLastDay,
           );

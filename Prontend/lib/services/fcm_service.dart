@@ -12,15 +12,24 @@ import '../screen/notifications_screen.dart';
 import '../widgets/tab_nav_coordinator.dart';
 import '../widgets/responsive_text.dart';
 
-/// Android 푸시 등록·포그라운드 표시·누르면 이동.
-/// [백엔드 수정] 서버가 data(notification_id/type/ticket_id/concert_id)를 같이 보내서 누르면 알림함과
-/// 같은 화면으로 바로 감. data가 없는 옛 푸시는 알림함을 엶.
+/// Android/iOS 푸시 등록·표시·클릭 처리.
+/// 서버가 이동 정보를 보내면 상세로, 제목·본문만 보내면 알림함으로 이동한다.
 class FcmService with WidgetsBindingObserver {
-  FcmService._();
+  FcmService._() : _requestTimeout = const Duration(seconds: 20);
+  @visibleForTesting
+  FcmService.forTesting({Duration requestTimeout = const Duration(seconds: 20)})
+    : _requestTimeout = requestTimeout;
+
+  final Duration _requestTimeout;
+  bool _disposed = false;
+
   static final instance = FcmService._();
   static const _native = MethodChannel('ticketdiary/notifications');
   static bool get supported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+  static bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
   final status = ValueNotifier<String>('알림 연결 확인 중');
   final changes = ValueNotifier<int>(0);
   bool _observing = false;
@@ -29,94 +38,171 @@ class FcmService with WidgetsBindingObserver {
   bool _permissionRequested = false;
   bool _ready = false;
   bool _pendingOpen = false;
-
-  /// 누른 푸시의 data(없으면 알림함으로).
   Map<String, dynamic> _pendingData = const {};
   bool _opening = false;
   Future<void>? _pending;
   Timer? _retry;
   int _attempts = 0;
+  final List<StreamSubscription<dynamic>> _subscriptions = [];
 
   Future<void> init() {
     if (!supported) return Future.value();
     if (!_observing) {
       _observing = true;
       WidgetsBinding.instance.addObserver(this);
-      _native.setMethodCallHandler((call) async {
-        if (call.method == 'tap') {
-          final data = await _native.invokeMethod<String>('consumeTap');
-          if (data != null) _queueOpen(_decode(data));
-        }
-      });
+      if (_isAndroid) {
+        _native.setMethodCallHandler((call) async {
+          if (call.method == 'tap') {
+            final data = await _native.invokeMethod<String>('consumeTap');
+            if (data != null) _queueOpen(_decode(data));
+          }
+        });
+      }
     }
     return _pending ??= _connect().whenComplete(() => _pending = null);
   }
 
   Future<void> _connect() async {
     try {
-      final tapped = await _native.invokeMethod<String>('consumeTap');
-      if (tapped != null) _queueOpen(_decode(tapped));
-      if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+      if (_isAndroid) {
+        final tapped = await _native.invokeMethod<String>('consumeTap');
+        if (tapped != null) _queueOpen(_decode(tapped));
+      }
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp().timeout(_requestTimeout);
+      }
       final messaging = FirebaseMessaging.instance;
+      if (!_isAndroid) {
+        await messaging
+            .setForegroundNotificationPresentationOptions(
+              alert: true,
+              badge: true,
+              sound: true,
+            )
+            .timeout(_requestTimeout);
+      }
       if (!_subscribed) {
         _subscribed = true;
-        messaging.onTokenRefresh.listen(
-          (_) => unawaited(registerForCurrentUser()),
-          onError: (Object error) => _failed(error),
+        _subscriptions.add(
+          messaging.onTokenRefresh.listen(
+            (_) => unawaited(registerForCurrentUser()),
+            onError: (Object error) => _failed(error),
+          ),
         );
-        FirebaseMessaging.onMessage.listen((message) async {
-          changes.value++;
-          final notification = message.notification;
-          if (notification == null) return;
-          try {
-            await _native.invokeMethod<void>('show', {
-              'id':
-                  message.messageId ??
-                  DateTime.now().microsecondsSinceEpoch.toString(),
-              'title': notification.title ?? 'Ticket Diary',
-              'body': notification.body ?? '',
-              'data': jsonEncode(message.data),
-            });
-          } catch (e) {
-            debugPrint('[FCM] 알림 표시 실패: $e');
-          }
-        });
-        FirebaseMessaging.onMessageOpenedApp.listen(
-          (message) => _queueOpen(message.data),
+        _subscriptions.add(
+          FirebaseMessaging.onMessage.listen((message) async {
+            changes.value++;
+            // iOS 표시는 Firebase/UNUserNotificationCenter가 담당한다.
+            if (!_isAndroid) return;
+            final notification = message.notification;
+            if (notification == null) return;
+            try {
+              await _native.invokeMethod<void>('show', {
+                'id':
+                    message.messageId ??
+                    DateTime.now().microsecondsSinceEpoch.toString(),
+                'title': notification.title ?? 'Ticket Diary',
+                'body': notification.body ?? '',
+                'data': jsonEncode(message.data),
+              });
+            } catch (e) {
+              debugPrint('[FCM] 알림 표시 실패: $e');
+            }
+          }),
+        );
+        _subscriptions.add(
+          FirebaseMessaging.onMessageOpenedApp.listen(
+            (message) => _queueOpen(message.data),
+          ),
         );
       }
       if (!_initialMessageChecked) {
-        final initial = await messaging.getInitialMessage();
         _initialMessageChecked = true;
-        if (initial != null) _queueOpen(initial.data);
+        // 푸시로 시작했는지 확인하는 작업이 권한 요청/토큰 등록을 막지 않는다.
+        // 늦게 도착한 초기 알림도 버리지 않고 화면 준비 후 처리한다.
+        unawaited(_readInitialMessage(messaging));
       }
-      if (!_permissionRequested) {
+      var permissions = await messaging.getNotificationSettings().timeout(
+        _requestTimeout,
+      );
+      if (!_permissionRequested &&
+          (_isAndroid ||
+              permissions.authorizationStatus ==
+                  AuthorizationStatus.notDetermined)) {
+        _setStatus('알림 권한을 확인해 주세요');
+        permissions = await messaging.requestPermission();
         _permissionRequested = true;
-        await messaging.requestPermission();
       }
-      final enabled = await _native.invokeMethod<bool>('enabled') ?? false;
+      final enabled = _isAndroid
+          ? await _native.invokeMethod<bool>('enabled') ?? false
+          : permissions.authorizationStatus == AuthorizationStatus.authorized ||
+                permissions.authorizationStatus ==
+                    AuthorizationStatus.provisional;
       if (!enabled) {
-        status.value = '휴대폰 알림이 꺼져 있어요';
+        _setStatus('휴대폰 알림이 꺼져 있어요');
         _retry?.cancel();
         return;
       }
-      final token = await messaging.getToken();
+      // APNs 등록 전에 getToken을 부르면 apns-token-not-set이 발생한다.
+      if (!_isAndroid &&
+          await messaging.getAPNSToken().timeout(_requestTimeout) == null) {
+        _setStatus('휴대폰 알림 연결을 기다리고 있어요');
+        _scheduleRetry();
+        return;
+      }
+      if (ApiClient.instance.authToken == null) {
+        _setStatus('로그인 후 알림을 연결할 수 있어요');
+        _retry?.cancel();
+        return;
+      }
+      _setStatus('휴대폰 알림을 연결하고 있어요');
+      final token = await messaging.getToken().timeout(_requestTimeout);
       if (token == null) throw StateError('FCM 토큰 발급 대기');
       await ApiClient.instance.patch(
         '/settings/fcm-token',
         body: {'fcm_token': token},
       );
-      status.value = '휴대폰 알림이 켜져 있어요';
+      _setStatus(
+        permissions.authorizationStatus == AuthorizationStatus.provisional
+            ? '조용한 알림이 켜져 있어요'
+            : '휴대폰 알림이 켜져 있어요',
+      );
       _attempts = 0;
       _retry?.cancel();
     } catch (e) {
+      if (e is FirebaseException && e.plugin == 'core') {
+        debugPrint('[FCM] Firebase 설정 확인 필요: ${e.code}');
+        _setStatus('휴대폰 알림을 아직 사용할 수 없어요');
+        _retry?.cancel();
+        return;
+      }
       _failed(e);
     }
   }
 
+  Future<void> _readInitialMessage(FirebaseMessaging messaging) async {
+    try {
+      final initial = await messaging.getInitialMessage();
+      if (!_disposed && initial != null) _queueOpen(initial.data);
+    } catch (e) {
+      _initialMessageChecked = false;
+      debugPrint('[FCM] 초기 알림 조회 실패: $e');
+    }
+  }
+
+  void _setStatus(String message) {
+    if (_disposed) return;
+    status.value = message;
+    debugPrint('[FCM] $message');
+  }
+
   void _failed(Object error) {
     debugPrint('[FCM] 연결 실패: $error');
-    status.value = '알림 연결을 확인하지 못했어요';
+    _setStatus('알림 연결을 확인하지 못했어요');
+    _scheduleRetry();
+  }
+
+  void _scheduleRetry() {
     _retry?.cancel();
     if (_attempts < 5) {
       _attempts++;
@@ -129,13 +215,26 @@ class FcmService with WidgetsBindingObserver {
 
   Future<void> registerForCurrentUser() async {
     if (!supported || !_observing) return;
-    // 계정 변경 전 등록 요청이 끝난 뒤 새 계정으로 반드시 재등록합니다.
+    // 진행 중인 등록이 끝난 뒤 새 계정으로 재등록한다.
     await _pending;
     await init();
   }
 
   Future<void> openSystemSettings() async {
     if (supported) await _native.invokeMethod<void>('settings');
+  }
+
+  @visibleForTesting
+  Future<void> disposeForTesting() async {
+    _disposed = true;
+    _retry?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    if (_isAndroid) _native.setMethodCallHandler(null);
+    for (final subscription in _subscriptions) {
+      await subscription.cancel();
+    }
+    status.dispose();
+    changes.dispose();
   }
 
   @override
@@ -179,11 +278,8 @@ class FcmService with WidgetsBindingObserver {
     _pendingOpen = false;
     final data = _pendingData;
     _pendingData = const {};
-    final type = data['type'] as String?;
-    if (type != null) {
-      _openFromPush(data, type);
-      return;
-    }
+    final type = data['type'];
+    if (type is String && _openFromPush(data, type)) return;
     _opening = true;
     unawaited(
       NotificationsScreen.show(
@@ -204,8 +300,8 @@ class FcmService with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  /// 읽음 처리 후 알림함과 같은 화면으로. 갈 곳이 없는 알림(묶음 감상 메모 등)은 앱만 켜짐.
-  void _openFromPush(Map<String, dynamic> data, String type) {
+  /// 이동 정보가 없으면 호출부에서 알림함을 연다.
+  bool _openFromPush(Map<String, dynamic> data, String type) {
     String? field(String key) {
       final value = data[key];
       return value is String && value.isNotEmpty ? value : null;
@@ -219,6 +315,8 @@ class FcmService with WidgetsBindingObserver {
       concertId: field('concert_id'),
       title: field('title'),
     );
-    if (target != null) TabNavCoordinator.instance.openTarget(target);
+    if (target == null) return false;
+    TabNavCoordinator.instance.openTarget(target);
+    return true;
   }
 }

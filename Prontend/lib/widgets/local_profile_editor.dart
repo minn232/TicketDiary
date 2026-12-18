@@ -210,7 +210,9 @@ class _LocalProfileEditorState extends State<LocalProfileEditor> {
             child: Text(
               _name.isNotEmpty
                   ? _name
-                  : (widget.isGuest ? '게스트로 쓰는 중' : '카카오 계정'),
+                  : (widget.isGuest
+                        ? '게스트로 쓰는 중'
+                        : AuthService.instance.providerLabel),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -224,7 +226,9 @@ class _LocalProfileEditorState extends State<LocalProfileEditor> {
         ],
       ),
       Text(
-        widget.isGuest ? '아직 계정이 연결되지 않았어요' : '카카오 계정으로 로그인했어요',
+        widget.isGuest
+            ? '아직 계정이 연결되지 않았어요'
+            : '${AuthService.instance.providerLabel}으로 로그인했어요',
         style: const TextStyle(color: PaperColors.muted, fontSize: 12),
       ),
       if (_busy) const LinearProgressIndicator(color: PaperColors.muted),

@@ -6,8 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import create_access_token
 from app.core.config import settings
-from app.core.deps import get_current_user, rate_limit_guest_login
+from app.core.deps import get_current_user, rate_limit_guest_login, rate_limit_apple_login
 from app.schemas.auth import (
+    AppleLoginRequest,
+    AppleChallengeResponse,
     GuestLoginRequest,
     KakaoLoginRequest,
     KakaoAuthUrlResponse,
@@ -20,7 +22,33 @@ from app.services.auth import delete_account, guest_login, kakao_login, migrate_
 from app.services.refresh_token import issue_refresh_token, revoke_refresh_token, rotate_refresh_token
 from app.models.user import User, UserRole
 
+from app.services.apple_auth import apple_login, create_challenge
+
 router = APIRouter()
+
+
+@router.get("/apple/challenge", response_model=AppleChallengeResponse, dependencies=[Depends(rate_limit_apple_login)])
+async def apple_challenge():
+    return create_challenge()
+
+
+@router.post("/apple", response_model=TokenResponse, dependencies=[Depends(rate_limit_apple_login)])
+async def login_with_apple(body: AppleLoginRequest, db: AsyncSession = Depends(get_db)):
+    user = await apple_login(db, body)
+    refresh_token = await issue_refresh_token(db, user.id)
+    return TokenResponse(access_token=create_access_token(str(user.id)),
+                         refresh_token=refresh_token, user_id=user.id, role=user.role)
+
+
+@router.post("/apple/migrate", response_model=TokenResponse, dependencies=[Depends(rate_limit_apple_login)])
+async def migrate_guest_to_apple(body: AppleLoginRequest,
+                                 current_user: User = Depends(get_current_user),
+                                 db: AsyncSession = Depends(get_db)):
+    user = await apple_login(db, body, guest=current_user)
+    refresh_token = await issue_refresh_token(db, user.id)
+    return TokenResponse(access_token=create_access_token(str(user.id)),
+                         refresh_token=refresh_token, user_id=user.id, role=user.role)
+
 
 
 # 게스트 로그인

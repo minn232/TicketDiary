@@ -19,6 +19,13 @@ class Settings(BaseSettings):
     KAKAO_CLIENT_SECRET: str = ""
     # 탈퇴 시 카카오 연결 끊기(unlink)용 앱 어드민 키 - 비어 있으면 unlink를 건너뜀
     KAKAO_ADMIN_KEY: str = ""
+    # Sign in with Apple: server only. Never bundle the .p8 or encryption key in the app.
+    APPLE_CLIENT_ID: str = "com.TicketDiary.TicketDiary"
+    APPLE_TEAM_ID: str = ""
+    APPLE_KEY_ID: str = ""
+    APPLE_PRIVATE_KEY_PATH: str = ""
+    APPLE_TOKEN_ENCRYPTION_KEY: str = ""  # Fernet key, stable across deployments
+
     KOPIS_API_KEY: str = ""
     KOPIS_BASE_URL: str = "http://www.kopis.or.kr/openApi/restful"
     SETLISTFM_API_KEY: str = ""

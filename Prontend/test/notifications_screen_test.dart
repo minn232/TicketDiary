@@ -62,8 +62,19 @@ Future<void> _openOverlay(
   WidgetTester tester,
   NotificationsService service,
 ) async {
+  final navigatorKey = GlobalKey<NavigatorState>();
+  TabNavCoordinator.resetForTest();
+  TabNavCoordinator.init(
+    navigatorKey: navigatorKey,
+    routeBuilder: (from, to) => MaterialPageRoute<void>(
+      builder: (_) => Scaffold(body: Text('탭 이동: ${to.name}')),
+    ),
+    initialTab: DiaryTab.settings,
+  );
+  addTearDown(TabNavCoordinator.resetForTest);
   await tester.pumpWidget(
     MaterialApp(
+      navigatorKey: navigatorKey,
       home: Builder(
         builder: (ctx) => Scaffold(
           body: Center(
