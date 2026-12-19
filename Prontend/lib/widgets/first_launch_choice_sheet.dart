@@ -6,6 +6,7 @@ import '../services/apple_login_controller.dart';
 import '../services/api_client.dart';
 import 'apple_login_button.dart';
 import 'paper_style.dart';
+import 'responsive_text.dart';
 
 /// 선택을 완료하기 전에는 바깥 터치·드래그·시스템 뒤로가기로 닫히지 않습니다.
 class FirstLaunchChoiceSheet extends StatefulWidget {
@@ -114,6 +115,10 @@ class _FirstLaunchChoiceSheetState extends State<FirstLaunchChoiceSheet> {
                 backgroundColor: const Color(0xFFFEE500),
                 foregroundColor: PaperColors.ink,
                 minimumSize: const Size(0, 50),
+                textStyle: TextStyle(
+                  fontSize: context.sp(16),
+                  fontWeight: FontWeight.w800,
+                ),
               ),
               onPressed: _busy ? null : () => _choose(kakao: true),
               child: const Text('카카오로 로그인'),

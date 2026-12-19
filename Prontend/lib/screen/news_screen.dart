@@ -4,6 +4,9 @@ import '../widgets/news_card_reason.dart';
 import '../widgets/app_network_image.dart';
 import '../services/news_list_service.dart';
 import '../services/news_card_identity.dart';
+import '../services/news_ad_service.dart';
+import '../services/news_page_layout.dart';
+import '../widgets/news_ad_card.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -40,7 +43,10 @@ import 'news_detail_overlay.dart';
 // =============================================================================
 
 class NewsScreen extends StatefulWidget {
-  const NewsScreen({super.key});
+  const NewsScreen({super.key, this.adPool});
+
+  /// Optional pool for integration tests. This screen owns and disposes it.
+  final NewsAdPool? adPool;
 
   @override
   State<NewsScreen> createState() => _NewsScreenState();
@@ -67,6 +73,33 @@ class _NewsScreenState extends State<NewsScreen> with TickerProviderStateMixin {
   static const double _pullTabHeight = 29;
 
   late Future<List<NewsModel>> _newsFuture;
+  late NewsAdPool _ads;
+  void _onAdsReady() {
+    // Only fill reserved cards; page contents and the reading position stay put.
+    if (mounted) setState(() {});
+  }
+
+  void _resetAdsForPrivacy() {
+    if (!mounted) return;
+    _ads.removeListener(_onAdsReady);
+    _ads.dispose();
+    setState(() {
+      _ads = NewsAdPool()..addListener(_onAdsReady);
+    });
+  }
+
+  void _requestNearbyAds(List<List<NewsPageEntry>> pages, int currentPage) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final page in [currentPage, currentPage + 1]) {
+        if (page < pages.length &&
+            page.isOdd &&
+            pages[page].where((entry) => entry.news != null).length >= 3) {
+          unawaited(_ads.request(page));
+        }
+      }
+    });
+  }
 
   final SocialService _socialService = SocialService();
 
@@ -211,6 +244,8 @@ class _NewsScreenState extends State<NewsScreen> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    _ads = (widget.adPool ?? NewsAdPool())..addListener(_onAdsReady);
+    NewsAdService.instance.privacyRevision.addListener(_resetAdsForPrivacy);
     _slide = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 620),
@@ -272,6 +307,9 @@ class _NewsScreenState extends State<NewsScreen> with TickerProviderStateMixin {
   @override
   void dispose() {
     _newsRefreshTimer?.cancel();
+    NewsAdService.instance.privacyRevision.removeListener(_resetAdsForPrivacy);
+    _ads.removeListener(_onAdsReady);
+    _ads.dispose();
     _newsPageInfo.dispose();
     NewsListService.updates.removeListener(_onNewsListUpdated);
     TabNavCoordinator.instance.targetRequested.removeListener(
@@ -422,10 +460,13 @@ class _NewsScreenState extends State<NewsScreen> with TickerProviderStateMixin {
   Future<List<NewsModel>> _loadNews() => NewsListService().load();
 
   // [백엔드 수정] 지금 장 앞뒤 장 포스터를 미리 디코드 - 넘길 때 자리표시·페이드 없이 바로 보이게.
-  void _precacheAround(List<NewsModel> ordered, int page) {
+  void _precacheAround(List<List<NewsPageEntry>> pages, int page) {
     final urls = <String>[
       for (final p in [page - 1, page + 1])
-        if (p >= 0) ...ordered.skip(p * 4).take(4).map((item) => item.imageUrl),
+        if (p >= 0 && p < pages.length)
+          ...pages[p]
+              .where((entry) => entry.news != null)
+              .map((entry) => entry.news!.imageUrl),
     ];
     unawaited(
       AppNetworkImage.precache(
@@ -746,7 +787,18 @@ class _NewsScreenState extends State<NewsScreen> with TickerProviderStateMixin {
       ...items.skip(firstPageVisualOrder.length),
     ];
     _orderedNews = ordered;
-    final pageCount = (ordered.length / 4).ceil();
+    // Ad pages use the available width so the native media stays >= 120 dp.
+    const adSpacing = 8.0;
+    final cardWidth = (constraints.maxWidth - 6 - adSpacing) / 2;
+    final cardHeight = (availableHeight - spacing) / 2;
+    final canShowAds =
+        (widget.adPool != null ||
+            (NewsAdConfig.enabled && NewsAdConfig.supported)) &&
+        cardWidth >= NewsAdCard.minWidth &&
+        cardHeight >= NewsAdCard.minHeight &&
+        MediaQuery.textScalerOf(context).scale(12) <= 14.4;
+    final pages = buildNewsPages(ordered, reserveAdSlots: canShowAds);
+    final pageCount = pages.length;
     final pendingId = TabNavCoordinator.instance.pendingNewsConcertId;
     final pendingName = TabNavCoordinator.instance.pendingNewsConcertName;
     final pendingKey = TabNavCoordinator.instance.pendingNewsCardKey;
@@ -761,19 +813,23 @@ class _NewsScreenState extends State<NewsScreen> with TickerProviderStateMixin {
       _autoOpenItem = ordered[resolvedIndex];
       unawaited(_openPendingNews());
     }
-    final anchorIndex = ordered.indexWhere(
-      (item) => newsCardKey(item) == _visibleCardKey,
-    );
-    final targetPage = resolvedIndex < 0
-        ? (anchorIndex >= 0 ? anchorIndex ~/ 4 : (_newsPageTarget ?? 0)).clamp(
+    final anchorPage = newsPageForKey(pages, _visibleCardKey);
+    final resolvedPage = resolvedIndex < 0
+        ? -1
+        : newsPageForKey(pages, newsCardKey(ordered[resolvedIndex]));
+    final targetPage = resolvedPage < 0
+        ? (anchorPage >= 0 ? anchorPage : (_newsPageTarget ?? 0)).clamp(
             0,
             pageCount - 1,
           )
-        : resolvedIndex ~/ 4;
+        : resolvedPage;
+    if (canShowAds) _requestNearbyAds(pages, targetPage);
     _consumeNewsTarget(missing: resolvedIndex < 0);
-    if (resolvedIndex >= 0 || anchorIndex < 0) {
+    if (resolvedIndex >= 0 || anchorPage < 0) {
       _visibleCardKey = newsCardKey(
-        ordered[resolvedIndex >= 0 ? resolvedIndex : targetPage * 4],
+        resolvedIndex >= 0
+            ? ordered[resolvedIndex]
+            : pages[targetPage].first.news!,
       );
     }
     if (_newsPageController == null || _newsPageTarget != targetPage) {
@@ -792,7 +848,7 @@ class _NewsScreenState extends State<NewsScreen> with TickerProviderStateMixin {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _newsPageInfo.value = (targetPage, pageCount);
     });
-    _precacheAround(ordered, targetPage);
+    _precacheAround(pages, targetPage);
 
     return SizedBox.expand(
       child: PageView.builder(
@@ -801,23 +857,40 @@ class _NewsScreenState extends State<NewsScreen> with TickerProviderStateMixin {
         onPageChanged: (page) {
           _newsPageTarget = page;
           _newsPageInfo.value = (page, pageCount);
-          _visibleCardKey = newsCardKey(ordered[page * 4]);
-          _precacheAround(ordered, page);
+          _visibleCardKey = newsCardKey(pages[page].first.news!);
+          _precacheAround(pages, page);
+          if (canShowAds) _requestNearbyAds(pages, page);
         },
         itemCount: pageCount,
         physics: const PageScrollPhysics(),
         // [백엔드 수정] NEW 도장·그림자가 칸/장 경계에서 잘리지 않게 함(바깥 액자 창이 자름).
         clipBehavior: Clip.none,
         itemBuilder: (context, page) {
-          final pageItems = ordered.skip(page * 4).take(4).toList();
+          final pageItems = pages[page];
+          final hasAd = pageItems.any((entry) => entry.adPage != null);
           return GridView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: spacing / 2),
+            padding: EdgeInsets.symmetric(horizontal: hasAd ? 0 : spacing / 2),
             clipBehavior: Clip.none,
             physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: gridDelegate,
+            gridDelegate: hasAd
+                ? SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: rowCount,
+                    crossAxisSpacing: adSpacing,
+                    mainAxisSpacing: spacing,
+                    mainAxisExtent: cardHeight,
+                  )
+                : gridDelegate,
             itemCount: pageItems.length,
             itemBuilder: (context, index) {
-              final item = pageItems[index];
+              final entry = pageItems[index];
+              if (entry.adPage != null) {
+                return NewsAdCard(
+                  key: ValueKey('news-ad-${entry.adPage}'),
+                  ad: _ads[entry.adPage!],
+                  unavailable: _ads.isUnavailable(entry.adPage!),
+                );
+              }
+              final item = entry.news!;
               final angle = _cardAngle(index % 4);
               final cardKey = _cardKeyFor(item);
 

@@ -2,9 +2,11 @@ import Flutter
 import UIKit
 import FirebaseMessaging
 import firebase_messaging
+import google_mobile_ads
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var adsChannel: FlutterMethodChannel?
   private var notificationSettingsChannel: FlutterMethodChannel?
   override func application(
     _ application: UIApplication,
@@ -27,6 +29,17 @@ import firebase_messaging
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    FLTGoogleMobileAdsPlugin.registerNativeAdFactory(
+      engineBridge.pluginRegistry, factoryId: "ticketDiaryNewsCard", nativeAdFactory: NewsNativeAdFactory()
+    )
+    if let adsRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "TicketDiaryAds") {
+      let channel = FlutterMethodChannel(name: "ticketdiary/ads", binaryMessenger: adsRegistrar.messenger())
+      adsChannel = channel
+      channel.setMethodCallHandler { call, result in
+        if call.method == "appId" { result(Bundle.main.object(forInfoDictionaryKey: "GADApplicationIdentifier")) }
+        else { result(FlutterMethodNotImplemented) }
+      }
+    }
     guard let registrar = engineBridge.pluginRegistry.registrar(
       forPlugin: "TicketDiaryNotifications"
     ) else { return }

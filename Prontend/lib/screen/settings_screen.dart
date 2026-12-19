@@ -7,6 +7,7 @@ import '../widgets/member_settings_sheet.dart';
 import 'notifications_screen.dart';
 import '../services/api_client.dart';
 import '../services/fcm_service.dart';
+import '../services/news_ad_service.dart';
 import '../services/app_settings_store.dart';
 import '../services/auth_service.dart';
 import '../services/connection_service.dart';
@@ -703,6 +704,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               child: const Text('개인정보처리방침'),
                             ),
                           ),
+                          ValueListenableBuilder<bool>(
+                            valueListenable:
+                                NewsAdService.instance.privacyOptionsRequired,
+                            builder: (context, required, _) => !required
+                                ? const SizedBox.shrink()
+                                : Center(
+                                    child: TextButton(
+                                      onPressed: () async {
+                                        try {
+                                          await NewsAdService.instance
+                                              .showPrivacyOptions();
+                                        } catch (_) {
+                                          if (context.mounted) {
+                                            showPaperSnackBar(
+                                              context,
+                                              '광고 개인정보 설정을 열지 못했어요. 다시 시도해주세요.',
+                                            );
+                                          }
+                                        }
+                                      },
+                                      child: const Text('광고 개인정보 설정'),
+                                    ),
+                                  ),
+                          ),
                           Center(
                             child: TextButton(
                               onPressed: _deletingAccount
@@ -1056,7 +1081,9 @@ class _LoginStatusBanner extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        isGuest ? '눌러서 로그인 방식 선택' : AuthService.instance.providerLabel,
+                        isGuest
+                            ? '눌러서 로그인 방식 선택'
+                            : AuthService.instance.providerLabel,
                         style: TextStyle(
                           fontSize: context.sp(12),
                           fontWeight: FontWeight.w600,

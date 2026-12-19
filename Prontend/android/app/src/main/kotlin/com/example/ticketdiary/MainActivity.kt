@@ -13,6 +13,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import io.flutter.plugins.googlemobileads.GoogleMobileAdsPlugin
 
 class MainActivity : FlutterActivity() {
     private var notificationBridge: NotificationBridge? = null
@@ -35,6 +36,13 @@ class MainActivity : FlutterActivity() {
     /** 공연후 페이지 공유: 인스타/X/카카오톡을 앱 선택창 없이 바로 엶. */
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        GoogleMobileAdsPlugin.registerNativeAdFactory(flutterEngine, "ticketDiaryNewsCard", NewsNativeAdFactory(this))
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ticketdiary/ads").setMethodCallHandler { call, result ->
+            if (call.method == "appId") {
+                val info = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
+                result.success(info.metaData.getString("com.google.android.gms.ads.APPLICATION_ID"))
+            } else result.notImplemented()
+        }
         notificationBridge = NotificationBridge(this, flutterEngine)
         notificationBridge?.handleIntent(intent, false)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ticketdiary/share_targets")
@@ -76,6 +84,11 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        GoogleMobileAdsPlugin.unregisterNativeAdFactory(flutterEngine, "ticketDiaryNewsCard")
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun isInstalled(pkg: String): Boolean = try {
