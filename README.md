@@ -34,7 +34,7 @@
 - **소식**: 관심 아티스트와 비슷한 아티스트의 공연 소식, 찜하기.
 - **주변 친구 연결**: 폰을 맞대거나 흔들어 일회용 카드로 친구와 연결합니다(BLE).
 - **알림**: 공연·티켓 푸시 알림과 알림함.
-- **계정**: 게스트로 시작해 카카오 로그인으로 데이터를 옮길 수 있고, 회원 탈퇴를 지원합니다.
+- **계정**: 게스트로 시작해 카카오 로그인 또는 Apple 로그인(iOS)으로 데이터를 옮길 수 있고, 회원 탈퇴를 지원합니다.
 
 ---
 
@@ -45,7 +45,7 @@
 | 앱 | Flutter(Dart), Android·iOS |
 | 백엔드 | Python, FastAPI, SQLAlchemy(async), Alembic, APScheduler |
 | DB·저장소 | PostgreSQL, AWS S3 |
-| 인증·알림 | JWT, 카카오 로그인, Firebase Cloud Messaging |
+| 인증·알림 | JWT, 카카오 로그인, Apple 로그인(iOS), Firebase Cloud Messaging(Android·iOS APNs) |
 | 외부 데이터 | KOPIS, Setlist.fm, MusicBrainz, ListenBrainz, iTunes, Google Cloud Vision |
 | LLM | vLLM, Qwen2.5-VL-7B (RunPod GPU) |
 | 배포 | AWS EC2, Cloudflare |
@@ -71,7 +71,7 @@ Flutter 앱 ──HTTPS──▶ FastAPI 백엔드 ──▶ PostgreSQL
                           └──▶ LLM 서버(RunPod GPU, Qwen2.5-VL) ──웹훅──▶ 백엔드
 ```
 
-- 앱은 로그인 없이 쓰는 게스트 모드와 카카오 로그인을 지원합니다. 게스트 데이터는 기기에 저장되고, 로그인하면 서버로 옮겨집니다.
+- 앱은 로그인 없이 쓰는 게스트 모드와 카카오·Apple(iOS) 로그인을 지원합니다. 게스트 데이터는 기기에 저장되고, 로그인하면 서버로 옮겨집니다.
 - LLM 연동은 현재 **꺼져 있습니다**(GPU 비용). 백엔드 코드와 웹훅은 남아 있고, 크롤·아티스트 추출·블로그 초안 배치만 `backend/app/batch/scheduler.py`에서 주석 처리되어 있습니다. 그동안 아티스트 정보는 관리자 페이지에서 직접 채웁니다. 다시 켜는 절차는 [llm_server/README.md](llm_server/README.md)와 [backend/README.md](backend/README.md)를 보세요.
 
 ---

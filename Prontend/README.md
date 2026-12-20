@@ -60,7 +60,7 @@ flutter run -d "기기_ID" --dart-define-from-file=env.local.json
 - 초기 알림 조회는 권한 요청·토큰 등록과 독립적으로 처리하며, Firebase 연결 요청이 응답하지 않으면 시간 제한 후 재시도합니다.
 - AppDelegate에서 엔진 생성 전에 알림 delegate를 연결하고, APNs 토큰 환경은 실제 서명 프로파일에서 판별합니다. 개발 서명으로 설치한 Release 빌드도 Sandbox를 사용합니다.
 - iOS 푸시 권한 확인, APNs 준비 후 FCM 토큰 등록, 앱 실행 중 표시, 푸시 탭 이동을 지원합니다. Firebase/APNs 외부 설정은 아래 절차로 준비해야 실제로 수신됩니다.
-- Sign in with Apple은 아직 구현하지 않았습니다. 추가하려면 Runner에 capability를 켜고 백엔드 Apple 로그인 API와 함께 붙입니다.
+- Sign in with Apple은 구현되어 있습니다. 아래 "Apple 로그인 (iOS)" 절을 보세요.
 - `Info.plist`에는 카메라, 사진 라이브러리, 블루투스 사용 문구가 있습니다.
 
 #### iOS 푸시 연결
@@ -112,4 +112,5 @@ iOS에 네이티브 Apple 로그인 버튼과 서버 인증 연결을 추가했�
 Android의 로그인 선택지는 게스트·카카오를 유지합니다.
 
 서버의 Apple 키 설정, DB 마이그레이션, Apple Developer capability 활성화가 먼저 필요합니다.
-배포 순서와 실기기 검증 항목은 [Apple 로그인 배포 안내](../backend/APPLE_LOGIN.md)를 참고하세요.
+서버 설정과 배포 순서는 [백엔드 README](../backend/README.md)의 Apple 로그인 항목을 참고하세요.
+실기기에서는 신규 로그인, 앱 재시작 후 유지, 게스트 기록 이전, 기존 Apple 계정과 충돌(409), 회원탈퇴 후 재가입, 카카오·게스트 로그인 회귀를 확인합니다.

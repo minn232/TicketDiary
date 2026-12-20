@@ -15,7 +15,7 @@
 |------|-----------|
 | 웹 프레임워크 | FastAPI, Uvicorn |
 | DB | PostgreSQL (SQLAlchemy 2.x async + asyncpg), Alembic 마이그레이션 |
-| 인증 | JWT 액세스 토큰 + 리프레시 토큰(회전), 카카오 OAuth, 게스트 로그인 |
+| 인증 | JWT 액세스 토큰 + 리프레시 토큰(회전), 카카오 OAuth, Sign in with Apple(iOS), 게스트 로그인 |
 | 배치 | APScheduler (서버 시간대 UTC 기준 cron) |
 | 외부 데이터 | KOPIS(공연), Setlist.fm(셋리스트), MusicBrainz(아티스트 정규화·장르), ListenBrainz(유사 아티스트), iTunes(미리듣기), Spotify·YouTube(곡 링크) |
 | OCR | Google Cloud Vision + 로컬 정규식 파싱 |
@@ -81,6 +81,7 @@ cp .env.example .env
 | | `ACCESS_TOKEN_EXPIRE_MINUTES` | 기본 1440(24시간) |
 | | `REFRESH_TOKEN_EXPIRE_DAYS` | 기본 30 |
 | 카카오 | `KAKAO_REST_API_KEY`, `KAKAO_REDIRECT_URI`, `KAKAO_CLIENT_SECRET`, `KAKAO_ADMIN_KEY` | Client Secret을 켠 경우 필수 |
+| Apple | `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY_PATH`, `APPLE_TOKEN_ENCRYPTION_KEY` | Apple 로그인용. 5.1 아래 설명 참고 |
 | 공연 데이터 | `KOPIS_API_KEY`, `KOPIS_BASE_URL` | |
 | | `SETLISTFM_API_KEY`, `SETLISTFM_BASE_URL` | |
 | | `MUSICBRAINZ_BASE_URL`, `MUSICBRAINZ_USER_AGENT` | User-Agent에 연락처 필수 |
@@ -130,7 +131,7 @@ Authorization: Bearer <access_token>
 - 액세스 토큰은 24시간 유효, 만료되면 `POST /auth/refresh`로 재발급한다.
 - 리프레시 토큰은 회전 방식이라 재발급 때마다 새 토큰이 발급되고 이전 토큰은 폐기된다.
 - 관리자 API는 `X-Admin-Key: <ADMIN_API_KEY>` 헤더를 쓴다.
-- 인증이 없는 엔드포인트: `/auth/guest`, `/auth/kakao*`, `/auth/refresh`, `/app-config/*`, `/health`
+- 인증이 없는 엔드포인트: `/auth/guest`, `/auth/kakao*`, `/auth/apple`, `/auth/apple/challenge`, `/auth/refresh`, `/app-config/*`, `/health`
 
 ### 에러 응답
 
@@ -162,6 +163,9 @@ Authorization: Bearer <access_token>
 | GET | `/auth/kakao/url` | 카카오 OAuth URL 조회 |
 | POST | `/auth/kakao` | 카카오 인증 코드로 로그인(신규면 가입) |
 | POST | `/auth/migrate` | 게스트 데이터를 카카오 계정으로 이전 (게스트 토큰으로 호출) |
+| GET | `/auth/apple/challenge` | Apple 인증용 nonce·challenge 발급(10분 유효) |
+| POST | `/auth/apple` | Apple 인증 코드로 로그인(신규면 가입) |
+| POST | `/auth/apple/migrate` | 게스트 데이터를 Apple 계정으로 이전 (게스트 토큰으로 호출) |
 | POST | `/auth/refresh` | 액세스 토큰 재발급(리프레시 토큰 회전) |
 | POST | `/auth/logout` | 리프레시 토큰 폐기 (204) |
 | GET | `/auth/me` | 내 정보 |
@@ -172,7 +176,7 @@ Authorization: Bearer <access_token>
 // POST /auth/guest
 { "device_id": "unique-device-id-string" }
 
-// 응답 (guest / kakao / migrate 공통)
+// 응답 (guest / kakao / apple / migrate 공통)
 {
   "access_token": "eyJ...",
   "refresh_token": "...",
@@ -182,7 +186,18 @@ Authorization: Bearer <access_token>
 }
 ```
 
-`role`은 `guest` 또는 `kakao_user`다. 스키마의 정확한 필드는 `app/schemas/auth.py` 참고.
+`role`은 `guest`, `kakao_user`, `apple_user` 중 하나다. 스키마의 정확한 필드는 `app/schemas/auth.py` 참고.
+
+**Apple 로그인**
+
+- 앱이 `/auth/apple/challenge`로 받은 nonce로 Apple 인증을 하고, 서버가 일회용 authorization code를 Apple과 교환한 뒤 ID token의 서명·issuer·audience·만료·nonce를 검증한다.
+- 이메일은 요청·저장하지 않는다. 계정은 검증된 `sub`로 구분하며 카카오 계정과 자동 병합하지 않는다. 이름은 표시용이고 기존 닉네임을 덮어쓰지 않는다.
+- 게스트 이전은 사용자 ID를 유지한다. 이미 가입된 Apple 계정과 겹치면 409를 반환하고 게스트 기록은 그대로 둔다.
+- 마지막 검증 후 24시간이 지나면 Apple refresh token을 재검증하고, 연결이 해제됐으면(`invalid_grant`) 세션과 FCM 토큰을 폐기한다.
+- 회원 탈퇴는 Apple 토큰 폐기(`/auth/revoke`)가 성공한 뒤 데이터를 삭제한다. Apple 일시 장애면 계정을 보존하고 오류를 돌려줘 재시도하게 한다.
+- 배포 순서: DB 백업 → `alembic upgrade head`(users에 Apple 컬럼 추가, `userrole`에 `apple_user` 추가) → 서버 `.env`에 `APPLE_*` 설정 → 재시작 → `GET /auth/apple/challenge`가 200인지 확인(503이면 키 경로·권한·환경변수 확인).
+- `APPLE_PRIVATE_KEY_PATH`는 Sign in with Apple 키(.p8)이며 푸시용 APNs 키와 다른 키다. `.p8`은 서버 비밀 파일로 두고 Git에 넣지 않는다.
+- `APPLE_TOKEN_ENCRYPTION_KEY`(Fernet)는 한 번만 생성해 따로 백업한다. 잃으면 기존 계정의 Apple 연결을 해제할 수 없다.
 
 ### 5.2 공연 `/concerts`
 
