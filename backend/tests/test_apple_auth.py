@@ -1,4 +1,4 @@
-"""Isolated authentication tests. Does not load tests/conftest.py or touch any database."""
+"""Apple 로그인 서버 로직 테스트. Apple 응답과 DB 세션은 mock이지만, tests/conftest.py의 로컬 DB 초기화 픽스처는 다른 테스트처럼 적용됨."""
 import json
 import time
 import uuid

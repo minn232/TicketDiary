@@ -147,8 +147,8 @@ _FCM_INVALID_TOKEN = "invalid_token"
 _FCM_FAILED = "failed"
 
 
-# FCM 푸시 발송
-def _send_fcm(token: str, title: str, body: str) -> str:
+# FCM 푸시 발송 - data는 앱이 푸시를 눌렀을 때 알림함과 같은 화면으로 바로 가는 데 씀
+def _send_fcm(token: str, title: str, body: str, data: dict[str, str] | None = None) -> str:
     try:
         _init_firebase()
         from firebase_admin import messaging
@@ -158,6 +158,9 @@ def _send_fcm(token: str, title: str, body: str) -> str:
     try:
         message = messaging.Message(
             notification=messaging.Notification(title=title, body=body),
+            data=data,
+            # iOS는 sound를 지정해야 푸시 도착 시 소리가 남
+            apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=messaging.Aps(sound="default"))),
             token=token,
         )
         messaging.send(message)
@@ -407,10 +410,21 @@ _PUSH_RETRY_WINDOW = timedelta(hours=1)
 
 # 세마포어로 동시성 제한하며 FCM 발송
 async def _send_fcm_limited(
-    loop: asyncio.AbstractEventLoop, semaphore: asyncio.Semaphore, token: str, title: str, body: str
+    loop: asyncio.AbstractEventLoop, semaphore: asyncio.Semaphore, token: str, notif: Notification
 ) -> str:
     async with semaphore:
-        return await loop.run_in_executor(None, _send_fcm, token, title, body)
+        return await loop.run_in_executor(None, _send_fcm, token, notif.title, notif.body, _push_data(notif))
+
+
+# 푸시 data(값은 문자열만 됨) - 알림함 응답과 같은 기준으로 앱이 이동할 곳을 고름. 티켓 알림은
+# ticket_id, 공연 알림은 concert_id. 없는 값은 키를 뺌(묶음 감상 메모 알림은 둘 다 없어 앱만 켜짐)
+def _push_data(notif: Notification) -> dict[str, str]:
+    data = {"notification_id": str(notif.id), "type": notif.type.value, "title": notif.title}
+    if notif.ticket_id is not None:
+        data["ticket_id"] = str(notif.ticket_id)
+    if notif.concert_id is not None:
+        data["concert_id"] = str(notif.concert_id)
+    return data
 
 
 # 미발송 알림 처리 및 FCM 발송 (스케줄러 호출용). 알림함은 is_sent=True만 보여주므로 토큰 없는
@@ -441,7 +455,7 @@ async def process_pending_notifications(db: AsyncSession) -> None:
     loop = asyncio.get_running_loop()
     semaphore = asyncio.Semaphore(_FCM_SEND_CONCURRENCY)
     results = await asyncio.gather(
-        *(_send_fcm_limited(loop, semaphore, fcm_token, notif.title, notif.body) for notif, fcm_token in push_rows)
+        *(_send_fcm_limited(loop, semaphore, fcm_token, notif) for notif, fcm_token in push_rows)
     )
     invalid_tokens: set[str] = set()
     for (notif, fcm_token), outcome in zip(push_rows, results):

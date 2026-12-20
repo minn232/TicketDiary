@@ -943,3 +943,31 @@ async def test_cleanup_old_notifications():
     async with AsyncSessionLocal() as db:
         left = (await db.execute(select(Notification).where(Notification.user_id == user_id))).scalars().all()
     assert left == []
+
+
+# 푸시 data - 앱이 누른 푸시에서 이동할 곳을 고르는 값
+@pytest.mark.asyncio
+async def test_push_includes_target_data():
+    concert_id = await _create_concert("PF_PUSH_DATA_001", _make_future_xml("PF_PUSH_DATA_001"))
+    token = await _get_token()
+    ticket_id = await _create_ticket(concert_id, token)
+    user_id = uuid.UUID(await _get_user_id(token))
+    fcm_token = f"valid-{uuid.uuid4()}"
+    await _set_fcm_token(user_id, fcm_token)
+    await _make_due(user_id, timedelta(minutes=5))
+
+    with patch("app.services.notification._send_fcm", return_value=_FCM_SENT) as mock_send:
+        async with AsyncSessionLocal() as db:
+            await process_pending_notifications(db)
+
+    calls = [c for c in mock_send.call_args_list if c.args[0] == fcm_token]
+    assert calls
+    notif_ids = {str(n.id) for n in await _get_user_notifications(user_id)}
+    for call in calls:
+        data = call.args[3]
+        assert data["notification_id"] in notif_ids
+        assert data["ticket_id"] == ticket_id
+        assert data["title"] == call.args[1]
+        # 티켓 알림은 공연 id가 저장돼 있지 않아 키를 뺌(FCM data는 문자열만 받음)
+        assert "concert_id" not in data
+        assert all(isinstance(v, str) for v in data.values())
