@@ -1,0 +1,8 @@
+{
+  "API_BASE_URL": "https://ticket-diary.com/api/v1",
+  "ADMOB_IOS_APP_ID": "",
+  "ADMOB_IOS_NEWS_UNIT_ID": "",
+  "ADMOB_ANDROID_APP_ID": "",
+  "ADMOB_ANDROID_NEWS_UNIT_ID": "",
+  "APP_ADS_TXT": ""
+}

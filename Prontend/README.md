@@ -43,8 +43,8 @@ flutter run -d "기기_ID" --dart-define-from-file=env.local.json
 
 준비할 것:
 
-1. 백엔드와 같은 Firebase 프로젝트에 Android 앱을 등록합니다(현재 applicationId는 `com.example.ticketdiary`).
-2. 내려받은 `google-services.json`을 `android/app/`에 둡니다. Git 제외 파일이며, 없어도 빌드는 되지만 푸시는 받지 못합니다. 서버용 서비스 계정 비밀키는 앱에 넣지 않습니다.
+1. 백엔드와 같은 Firebase 프로젝트에 Android 앱을 등록합니다(현재 applicationId는 `com.ticketdiary.app`).
+2. 기존 `com.example.ticketdiary` 앱의 설정을 문자열만 바꿔 재사용하면 안 됩니다. 같은 Firebase 프로젝트 `ticketdiary-530a0`에 새 Android 앱 `com.ticketdiary.app`을 등록한 뒤, 내려받은 `google-services.json`을 `android/app/`에 둡니다. Git 제외 파일이며, 없어도 빌드는 되지만 푸시는 받지 못합니다. 서버용 서비스 계정 비밀키는 앱에 넣지 않습니다.
 3. USB 디버깅을 켠 기기에서 실행하고 알림 권한을 허용합니다. Android 13 이상은 런타임 권한이 필요합니다.
 
 실기기 확인 순서:
@@ -60,13 +60,13 @@ flutter run -d "기기_ID" --dart-define-from-file=env.local.json
 - 초기 알림 조회는 권한 요청·토큰 등록과 독립적으로 처리하며, Firebase 연결 요청이 응답하지 않으면 시간 제한 후 재시도합니다.
 - AppDelegate에서 엔진 생성 전에 알림 delegate를 연결하고, APNs 토큰 환경은 실제 서명 프로파일에서 판별합니다. 개발 서명으로 설치한 Release 빌드도 Sandbox를 사용합니다.
 - iOS 푸시 권한 확인, APNs 준비 후 FCM 토큰 등록, 앱 실행 중 표시, 푸시 탭 이동을 지원합니다. Firebase/APNs 외부 설정은 아래 절차로 준비해야 실제로 수신됩니다.
-- Sign in with Apple은 아직 구현하지 않았습니다. 추가하려면 Runner에 capability를 켜고 백엔드 Apple 로그인 API와 함께 붙입니다.
+- Sign in with Apple 프론트 흐름과 Runner capability는 구현되어 있습니다. Bundle ID 변경에 따라 Apple Developer 설정 및 서버의 네이티브 client_id/토큰 audience를 `com.ticketdiary.app`에 맞추고 실제 로그인을 검증해야 합니다.
 - `Info.plist`에는 카메라, 사진 라이브러리, 블루투스 사용 문구가 있습니다.
 
 #### iOS 푸시 연결
 
-1. Apple Developer Program 팀과 최종 Bundle ID를 확정합니다. 현재 Runner는 `com.TicketDiary.TicketDiary`입니다. Firebase와 Apple App ID도 같은 값을 사용해야 합니다.
-2. 백엔드와 같은 Firebase 프로젝트에 iOS 앱을 등록하고 `GoogleService-Info.plist`를 `ios/Runner/`에 둡니다. **Copy Firebase Configuration** 빌드 단계가 자동으로 앱에 포함하므로 Xcode의 Copy Bundle Resources에 중복 추가하지 않습니다. Bundle ID가 다르면 빌드가 실패하며, 파일이 없으면 경고와 함께 푸시 없는 빌드가 가능합니다.
+1. Apple Developer Program 팀과 최종 Bundle ID를 확정합니다. 현재 Runner는 `com.ticketdiary.app`입니다. Firebase와 Apple App ID도 같은 값을 사용해야 합니다.
+2. 기존 Firebase 프로젝트 `ticketdiary-530a0`에 Bundle ID `com.ticketdiary.app`인 새 iOS 앱을 등록하고, 새로 내려받은 `GoogleService-Info.plist`를 `ios/Runner/`에 둡니다. 이전 앱의 plist에서 BUNDLE_ID만 수정해 재사용하지 않습니다. **Copy Firebase Configuration** 빌드 단계가 자동으로 앱에 포함하므로 Xcode의 Copy Bundle Resources에 중복 추가하지 않습니다. Bundle ID가 다르면 빌드가 실패하며, 파일이 없으면 경고와 함께 푸시 없는 빌드가 가능합니다.
 3. Apple Developer에서 APNs 인증 키를 준비하고 Firebase 프로젝트 설정 → Cloud Messaging → iOS 앱에 `.p8`, Key ID, Team ID를 등록합니다. 테스트/배포 환경에 맞는 키를 설정합니다. `.p8`이나 서버용 서비스 계정 키는 앱·저장소에 넣지 않습니다.
 4. `ios/Runner.xcworkspace`를 열고 Signing & Capabilities에서 유료 개발자 Team과 서명을 확인합니다. Push Notifications, Background Modes(fetch/remote-notification), Runner.entitlements는 코드에 반영되어 있습니다. Apple App ID에도 푸시를 활성화하고 프로비저닝 프로필을 갱신해야 합니다. 개발용 entitlements의 `aps-environment`는 development이며, 배포 아카이브/내보내기 시 프로필에 맞는 production 서명이 적용됐는지 확인합니다.
 5. 실제 iPhone에서 앱을 실행하고 알림을 허용합니다. APNs 등록이 늦으면 제한된 횟수로 재시도하며, 앱에 돌아오면 권한과 토큰을 다시 확인합니다. 거부한 경우 설정 화면의 알림 상태를 눌러 iOS 앱 설정에서 허용합니다.
