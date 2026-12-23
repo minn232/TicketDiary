@@ -26,7 +26,7 @@ def configuration(monkeypatch, tmp_path):
     monkeypatch.setattr(apple.settings, 'APPLE_PRIVATE_KEY_PATH', str(file))
     monkeypatch.setattr(apple.settings, 'APPLE_TEAM_ID', 'TESTTEAM')
     monkeypatch.setattr(apple.settings, 'APPLE_KEY_ID', 'TESTKEY')
-    monkeypatch.setattr(apple.settings, 'APPLE_CLIENT_ID', 'com.TicketDiary.TicketDiary')
+    monkeypatch.setattr(apple.settings, 'APPLE_CLIENT_ID', 'com.ticketdiary.app')
     monkeypatch.setattr(apple.settings, 'APPLE_TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
     monkeypatch.setattr(apple, '_jwks', {})
     monkeypatch.setattr(apple, '_jwks_until', 0)

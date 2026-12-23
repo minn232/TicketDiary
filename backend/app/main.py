@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.batch.scheduler import start_scheduler, stop_scheduler
@@ -62,3 +63,8 @@ app.include_router(admin_page_router, prefix="/admin")
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+
+@app.get("/app-ads.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def app_ads_txt():
+    return "google.com, pub-2709534538423826, DIRECT, f08c47fec0942fa0\n"
