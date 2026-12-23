@@ -1,4 +1,4 @@
-package com.example.ticketdiary
+package com.ticketdiary.app
 
 import android.content.ClipData
 import android.content.ComponentName

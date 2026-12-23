@@ -17,9 +17,9 @@
         android:label="Ticketdiary"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
-        <!-- Google test app ID. Replace with our Android AdMob app ID before monetizing. -->
+        <!-- Configure the AdMob app ID with scripts/configure_ads.py before monetizing. -->
         <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713" />
+            android:value="ca-app-pub-2709534538423826~1898160042" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="ticket_diary_updates" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_icon"

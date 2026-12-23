@@ -5,17 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
-/// The checked-in app IDs and default unit IDs are Google's test IDs.
-/// Production requires real native app IDs, unit IDs and NEWS_ADS_TEST=false.
+/// Debug/profile always use Google's test units, even with production defines.
+/// Release requires valid native app/unit IDs unless testing is explicit.
 abstract final class NewsAdConfig {
   static const enabled = bool.fromEnvironment(
     'NEWS_ADS_ENABLED',
     defaultValue: true,
   );
-  static const testAds = bool.fromEnvironment(
-    'NEWS_ADS_TEST',
-    defaultValue: true,
-  );
+  static const testAds = !kReleaseMode || bool.fromEnvironment('NEWS_ADS_TEST');
   static const factoryId = 'ticketDiaryNewsCard';
   static const testPublisher = 'ca-app-pub-3940256099942544';
   static bool get supported =>
@@ -29,6 +26,15 @@ abstract final class NewsAdConfig {
       : (testAds
             ? '$testPublisher/2247696110'
             : const String.fromEnvironment('ADMOB_ANDROID_NEWS_UNIT_ID'));
+
+  static bool validProductionIds(String? appId, String unitId) {
+    final app = RegExp(r'^ca-app-pub-(\d{16})~\d{10}$').firstMatch(appId ?? '');
+    final unit = RegExp(r'^ca-app-pub-(\d{16})/\d{10}$').firstMatch(unitId);
+    return app != null &&
+        unit != null &&
+        app.group(1) == unit.group(1) &&
+        !appId!.startsWith(testPublisher);
+  }
 }
 
 /// Owns consent and SDK initialization for this app session, not user auth data.
@@ -48,12 +54,7 @@ class NewsAdService {
       if (!NewsAdConfig.testAds) {
         final appId = await _channel.invokeMethod<String>('appId');
         final unit = NewsAdConfig.unitId;
-        if (appId == null ||
-            !appId.startsWith('ca-app-pub-') ||
-            appId.startsWith(NewsAdConfig.testPublisher) ||
-            !unit.startsWith('ca-app-pub-') ||
-            !unit.contains('/') ||
-            unit.startsWith(NewsAdConfig.testPublisher)) {
+        if (!NewsAdConfig.validProductionIds(appId, unit)) {
           return false;
         }
         if (!await _gatherConsent()) return false;

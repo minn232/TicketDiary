@@ -26,6 +26,7 @@ migrate_working_dir/
 # Flutter/Dart/Pub related
 # 로컬 전용 --dart-define-from-file 값 (API_BASE_URL 등). env.example.json 참고.
 env.local.json
+ads.production.local.json
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
@@ -45,3 +46,4 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.kotlin/

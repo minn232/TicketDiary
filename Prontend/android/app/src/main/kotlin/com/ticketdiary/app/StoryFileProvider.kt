@@ -1,4 +1,4 @@
-package com.example.ticketdiary
+package com.ticketdiary.app
 
 import androidx.core.content.FileProvider
 
