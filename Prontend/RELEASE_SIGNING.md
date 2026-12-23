@@ -2,6 +2,20 @@
 
 서명 준비와 스토어 등록은 별개다. 이 문서의 명령은 로컬 파일만 생성하며 업로드하지 않는다. 백엔드 코드는 수정하지 않는다.
 
+## 1.0.0 출시 준비 검증 — 2026-12-23
+
+- 앱 버전은 `1.0.0+1`을 유지하며, README에는 **출시 준비 중**으로 표시한다. 실제 기기 최종 검증 및 스토어 제출 전 상태다.
+- 로컬 `env.local.json`과 `ads.production.local.json`을 운영 API 및 사용자 발급 광고 ID로 복원했다. 두 파일과 Firebase 설정·서명 키는 Git 제외 상태를 유지한다.
+- 결산 화면의 소식 갱신 콜백에서 `setState`가 Future를 반환하던 오류를 수정했다.
+- 앱 화면이 제거되면 페이지 전환용 미리 캡처 타이머를 취소하고 이미지 캐시를 해제하도록 보완했다.
+- 공연 후 사진을 눌러 원본을 확대하고 여백을 눌러 닫는 동작을 복원했다. 편집 모드·공유 이미지 생성 중에는 확대 화면을 열지 않는다.
+- 기존 테스트의 초기화 누락과 이전 UI 기준을 수정했다. 연령 확인·게스트 설정, 하트 아이콘, 페이지 앞뒷면 전환, 드래그 삭제, 고정 공연 정보와 독립 스크롤, 이미지 로딩을 현재 동작에 맞게 검증한다.
+- `flutter pub get` 성공. `flutter test --no-pub --reporter expanded`: **406개 통과, 실패 0개, 건너뜀 1개**. 건너뛴 항목은 출력 경로를 지정해야 실행되는 레이아웃 이미지 생성 도구 테스트다.
+- 광고 설정 Python 테스트 **7개 통과**, Android·iOS 광고 설정 `--check` 통과.
+- 수정 후 Android Release AAB 및 iOS App Store IPA 빌드 성공. 두 산출물의 `com.ticketdiary.app`, 신규 Firebase 앱 설정, 플랫폼별 운영 AdMob 앱·광고 단위 ID를 확인했다. AAB 업로드 인증서 검증과 IPA Apple Distribution 서명 검증을 통과했으며, IPA의 APNs `production`, Apple 로그인 권한 및 Firebase plist 원본 일치를 확인했다.
+- `flutter analyze --no-pub`: 기존 warning 3개와 info 1개로 종료 코드 1. `_showDebugAddTestTicketFlow`, `_setBlogDraft`, `_drop` 미사용 및 `summary_date_picker.dart`의 불필요한 import이며, 새 분석 오류는 없다.
+- 자동 테스트는 실제 카카오·Apple 인증, FCM 서버 발송·기기 수신, AdMob 송출을 대신하지 않는다. `app-ads.txt` 서버 게시, 콘솔 연결, 실제 기기 확인 및 개인정보·계정 삭제 준비가 남아 있다.
+
 ## Android
 
 - 현재 패키지명 및 namespace: `com.ticketdiary.app`. 사용자 요청으로 이전 `com.example.ticketdiary`에서 변경했다. Android Kotlin 파일 4개의 package 선언과 디렉터리도 함께 변경했다. iOS 식별자는 유지한다.

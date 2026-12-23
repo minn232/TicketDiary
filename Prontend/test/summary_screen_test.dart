@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ticketdiary/screen/summary_screen.dart';
 import 'package:ticketdiary/widgets/summary_calendar.dart';
 import 'package:ticketdiary/widgets/summary_report.dart';
+import 'support/fake_api.dart';
 
 const sample = <String, dynamic>{
   'concert_count': 12,
@@ -13,11 +14,19 @@ const sample = <String, dynamic>{
 };
 
 Future<void> pumpScreen(WidgetTester tester, SummaryJsonLoader loader) async {
+  mockStorage();
+  installApi(sessionResponse);
+  final navigatorKey = initNavigation();
   tester.view.physicalSize = const Size(800, 1700);
   tester.view.devicePixelRatio = 2;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(MaterialApp(home: SummaryScreen(loader: loader)));
+  await tester.pumpWidget(
+    MaterialApp(
+      navigatorKey: navigatorKey,
+      home: SummaryScreen(loader: loader),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 
@@ -31,11 +40,6 @@ void main() {
       return sample;
     });
     expect(find.byType(SummaryCalendar), findsOneWidget);
-    final now = DateTime.now();
-    final date =
-        '${now.year}.${now.month.toString().padLeft(2, '0')}.${now.day.toString().padLeft(2, '0')}';
-    await tester.tap(find.text(date));
-    await tester.pumpAndSettle();
     expect(requested, ['all']);
     expect(find.byType(SummaryCalendar), findsOneWidget);
     for (final label in ['캘린더', '6개월', '1년']) {

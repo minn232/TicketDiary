@@ -5,6 +5,7 @@ import 'package:ticketdiary/models/ticket_info.dart';
 import 'package:ticketdiary/widgets/concert_before_page_contents.dart';
 import 'package:ticketdiary/widgets/concert_after_page_contents.dart';
 import 'package:ticketdiary/widgets/section_scroll_view.dart';
+import 'support/fake_api.dart';
 
 ScrollPosition position(WidgetTester tester, String key) =>
     positionOf(tester, ValueKey(key));
@@ -99,15 +100,23 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     const title = '독립 스크롤 뒷면';
-    SharedPreferences.setMockInitialValues({
-      'after_back_text_v1_local_after_${title}_1': List.generate(
-        80,
-        (i) => '타임테이블 $i',
-      ).join('\n'),
-      'after_back_text_v1_local_after_${title}_2': List.generate(
-        80,
-        (i) => '노래 $i',
-      ).join('\n'),
+    mockStorage();
+    installApi((request) {
+      if (request.path == '/concerts/scroll-concert/timetable') {
+        return {
+          'id': 'timetable',
+          'concert_id': 'scroll-concert',
+          'contents': List.generate(80, (i) => {'event': '타임테이블 $i'}),
+        };
+      }
+      if (request.path == '/tickets/scroll-ticket/setlist') {
+        return {
+          'concert_id': 'scroll-concert',
+          'is_user_edited': false,
+          'songs': List.generate(80, (i) => {'name': '노래 $i'}),
+        };
+      }
+      return sessionResponse(request);
     });
     await tester.pumpWidget(
       MaterialApp(
@@ -117,7 +126,11 @@ void main() {
             height: 700,
             child: ConcertAfterPageContents(
               concertTitle: title,
-              ticketInfo: TicketInfo(extraFields: {'아티스트': longArtists}),
+              ticketInfo: TicketInfo(
+                ticketId: 'scroll-ticket',
+                concertId: 'scroll-concert',
+                extraFields: {'아티스트': longArtists},
+              ),
             ),
           ),
         ),
@@ -127,40 +140,49 @@ void main() {
     await tester.dragFrom(const Offset(450, 350), const Offset(-220, 0));
     await tester.pumpAndSettle();
     // 2열에서도 공연 정보와 타임테이블은 별도 공간을 갖습니다.
-    const info = PageStorageKey('after_back_section_0');
+    final info = find.text('공연 정보');
+    final infoRect = tester.getRect(info);
     const songs = PageStorageKey('after_back_section_2');
     const timetable = PageStorageKey('after_back_section_1');
     final timetableRect = tester.getRect(find.byKey(timetable));
-    expect(
-      tester.getRect(find.byKey(info)).bottom,
-      lessThanOrEqualTo(timetableRect.top),
-    );
+    expect(infoRect.bottom, lessThanOrEqualTo(timetableRect.top));
     expect(positionOf(tester, songs).maxScrollExtent, greaterThan(0));
     await tester.drag(find.byKey(songs), const Offset(0, -150));
     await tester.pumpAndSettle();
     expect(positionOf(tester, songs).pixels, greaterThan(0));
-    expect(positionOf(tester, info).pixels, 0);
-    await tester.ensureVisible(find.byKey(const ValueKey('after-artists')));
+    expect(tester.getRect(info), infoRect);
+    await tester.ensureVisible(
+      find.byKey(const PageStorageKey('after-artists')),
+    );
     await tester.pumpAndSettle();
-    final infoOffset = positionOf(tester, info).pixels;
+    final infoPosition = tester.getRect(info);
     await tester.drag(
-      find.byKey(const ValueKey('after-artists')),
+      find.byKey(const PageStorageKey('after-artists')),
       const Offset(0, -50),
     );
     await tester.pumpAndSettle();
-    expect(position(tester, 'after-artists').pixels, greaterThan(0));
-    expect(positionOf(tester, info).pixels, infoOffset);
+    expect(
+      positionOf(tester, const PageStorageKey('after-artists')).pixels,
+      greaterThan(0),
+    );
+    expect(tester.getRect(info), infoPosition);
     expect(tester.getRect(find.byKey(timetable)), timetableRect);
     expect(positionOf(tester, timetable).pixels, 0);
-    final artistOffset = position(tester, 'after-artists').pixels;
+    final artistOffset = positionOf(
+      tester,
+      const PageStorageKey('after-artists'),
+    ).pixels;
     final songsOffset = positionOf(tester, songs).pixels;
     expect(positionOf(tester, timetable).maxScrollExtent, greaterThan(0));
     await tester.drag(find.byKey(timetable), const Offset(0, -100));
     await tester.pumpAndSettle();
     expect(positionOf(tester, timetable).pixels, greaterThan(0));
-    expect(position(tester, 'after-artists').pixels, artistOffset);
+    expect(
+      positionOf(tester, const PageStorageKey('after-artists')).pixels,
+      artistOffset,
+    );
     expect(positionOf(tester, songs).pixels, songsOffset);
-    expect(positionOf(tester, info).pixels, infoOffset);
+    expect(tester.getRect(info), infoPosition);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();

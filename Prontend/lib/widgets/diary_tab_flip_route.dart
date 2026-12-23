@@ -174,6 +174,12 @@ class DiaryTabFlipTransition extends StatefulWidget {
     if (_precaptureStarted) return;
     _precaptureStarted = true;
     SchedulerBinding.instance.addPersistentFrameCallback((_) {
+      if (screenBoundaryKey.currentContext == null) {
+        _precaptureTimer?.cancel();
+        _precaptureTimer = null;
+        invalidatePrecapture();
+        return;
+      }
       if (_precaptured != null) {
         _firstFrameAfterPrecapture ??= Stopwatch()..start();
       }

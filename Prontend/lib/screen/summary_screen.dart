@@ -144,7 +144,9 @@ class _SummaryScreenState extends State<SummaryScreen> {
   void _onNewsListUpdated() {
     final items = NewsListService.updates.value;
     if (mounted && items != null) {
-      setState(() => _newsFuture = Future.value(items));
+      setState(() {
+        _newsFuture = Future.value(items);
+      });
     }
   }
 

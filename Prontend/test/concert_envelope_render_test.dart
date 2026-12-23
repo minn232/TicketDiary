@@ -15,7 +15,11 @@ void main() {
           child: const ColoredBox(
             color: Colors.white,
             child: Center(
-              child: SizedBox(width: 150, child: ConcertEnvelope(opening: 1)),
+              // 봉투의 기하를 검사하므로 포스터에 따른 종이 색 변화와 분리합니다.
+              child: SizedBox(
+                width: 150,
+                child: ConcertEnvelope(opening: 1, color: Color(0xFFCCA070)),
+              ),
             ),
           ),
         ),

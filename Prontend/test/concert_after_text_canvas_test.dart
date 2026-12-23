@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ticketdiary/widgets/concert_after_text_canvas.dart';
 
 void main() {
-  testWidgets('후기 박스는 꾹 눌러 삭제하고 재진입해도 복구되지 않는다', (tester) async {
+  testWidgets('후기 박스를 선택해 삭제 영역으로 끌면 재진입해도 복구되지 않는다', (tester) async {
     SharedPreferences.setMockInitialValues({});
     Widget buildPage() => MaterialApp(
       home: Scaffold(
@@ -26,8 +26,13 @@ void main() {
       find.byKey(const ValueKey('after_text_original_review')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('텍스트 박스 삭제'), findsOneWidget);
-    await tester.tap(find.text('텍스트 박스 삭제'));
+    expect(find.text('아래로 끌어 삭제'), findsOneWidget);
+    final box = find.byKey(const ValueKey('after_text_original_review'));
+    final target = tester.getCenter(find.text('아래로 끌어 삭제'));
+    await tester.dragFrom(
+      tester.getCenter(box),
+      target - tester.getCenter(box),
+    );
     await tester.pumpAndSettle();
     expect(find.text('삭제할 기록'), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -144,7 +149,7 @@ void main() {
       warnIfMissed: false,
     );
     await tester.pumpAndSettle();
-    expect(find.text('텍스트 박스 삭제'), findsNothing);
+    expect(find.text('아래로 끌어 삭제'), findsNothing);
     expect(
       find.byKey(const ValueKey('after_text_original_review')),
       findsOneWidget,
@@ -167,13 +172,13 @@ void main() {
     );
   });
 
-  testWidgets('편집모드에서만 후기 박스를 꾹 눌러 삭제할 수 있다', (tester) async {
+  testWidgets('편집모드에서만 후기 박스를 꾹 눌러 삭제 영역을 표시한다', (tester) async {
     await tester.pumpWidget(page(review: '편집 후기', editMode: true));
     await tester.pumpAndSettle();
     await tester.longPress(
       find.byKey(const ValueKey('after_text_original_review')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('텍스트 박스 삭제'), findsOneWidget);
+    expect(find.text('아래로 끌어 삭제'), findsOneWidget);
   });
 }

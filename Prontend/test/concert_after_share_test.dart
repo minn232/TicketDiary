@@ -74,16 +74,18 @@ void main() {
   }
 
   group('공유 버튼', () {
-    testWidgets('잠금 모드에서만 자물쇠 옆에 보인다', (tester) async {
+    testWidgets('잠금 모드에서만 페이지 오른쪽 아래에 보인다', (tester) async {
       await tester.pumpWidget(page(info()));
       await tester.pumpAndSettle();
       expect(shareButton, findsOneWidget);
-      // 자물쇠 표시 오른쪽, 같은 줄.
+      // 모드 표시는 하단 중앙, 공유 메모지는 오른쪽 아래에 배치됩니다.
       final lock = tester.getCenter(find.byIcon(Icons.lock_outline));
       final share = tester.getCenter(shareButton);
+      final pageRect = tester.getRect(find.byType(ConcertAfterPageContents));
       expect(share.dx, greaterThan(lock.dx));
-      // 테이프 조각을 살짝 기울여 붙여서 몇 px은 어긋남 - 같은 줄인지만 확인.
-      expect((share.dy - lock.dy).abs(), lessThan(4));
+      expect(pageRect.contains(share), isTrue);
+      expect(share.dx, greaterThan(pageRect.left + pageRect.width * .75));
+      expect(share.dy, greaterThan(pageRect.top + pageRect.height * .8));
 
       await tester.longPressAt(const Offset(30, 520));
       await tester.pumpAndSettle();

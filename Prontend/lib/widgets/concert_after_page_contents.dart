@@ -4372,6 +4372,33 @@ class _PolaroidMemo extends StatelessWidget {
     return _photo(context, has);
   }
 
+  void _showPhotoPreview(BuildContext context) {
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '사진 닫기',
+      barrierColor: Colors.black.withValues(alpha: .75),
+      pageBuilder: (context, animation, secondaryAnimation) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => Navigator.of(context).pop(),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {},
+              child: InteractiveViewer(
+                child: _isNetworkUrl(url!)
+                    ? AppNetworkImage(url!, fit: BoxFit.contain)
+                    : Image.file(File(url!), fit: BoxFit.contain),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _photo(BuildContext context, bool has) {
     return Stack(
       clipBehavior: Clip.none,
@@ -4393,16 +4420,21 @@ class _PolaroidMemo extends StatelessWidget {
           child: AspectRatio(
             aspectRatio: aspectRatio,
             child: has
-                ? _PaperImageEffect(
-                    child: _isNetworkUrl(url!)
-                        ? AppNetworkImage(
-                            url!,
-                            fit: BoxFit.cover,
-                            instant: instant,
-                            errorBuilder: (c) =>
-                                const ColoredBox(color: Color(0x22000000)),
-                          )
-                        : Image.file(File(url!), fit: BoxFit.cover),
+                ? GestureDetector(
+                    onTap: edit || instant
+                        ? null
+                        : () => _showPhotoPreview(context),
+                    child: _PaperImageEffect(
+                      child: _isNetworkUrl(url!)
+                          ? AppNetworkImage(
+                              url!,
+                              fit: BoxFit.cover,
+                              instant: instant,
+                              errorBuilder: (c) =>
+                                  const ColoredBox(color: Color(0x22000000)),
+                            )
+                          : Image.file(File(url!), fit: BoxFit.cover),
+                    ),
                   )
                 : GestureDetector(
                     onTap: uploading ? null : () => onAdd?.call(aspectRatio),

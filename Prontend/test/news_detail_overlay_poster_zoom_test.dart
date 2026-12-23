@@ -49,15 +49,25 @@ void main() {
 
     final viewerFinder = find.byType(InteractiveViewer);
     expect(viewerFinder, findsOneWidget);
-    InteractiveViewer viewer() => tester.widget<InteractiveViewer>(viewerFinder);
+    InteractiveViewer viewer() =>
+        tester.widget<InteractiveViewer>(viewerFinder);
 
-    expect(viewer().transformationController!.value.getMaxScaleOnAxis(), closeTo(1.0, 0.01));
+    expect(
+      viewer().transformationController!.value.getMaxScaleOnAxis(),
+      closeTo(1.0, 0.01),
+    );
 
     await doubleTapAt(tester, tester.getCenter(viewerFinder));
-    expect(viewer().transformationController!.value.getMaxScaleOnAxis(), greaterThan(1.5));
+    expect(
+      viewer().transformationController!.value.getMaxScaleOnAxis(),
+      greaterThan(1.5),
+    );
 
     await doubleTapAt(tester, tester.getCenter(viewerFinder));
-    expect(viewer().transformationController!.value.getMaxScaleOnAxis(), closeTo(1.0, 0.01));
+    expect(
+      viewer().transformationController!.value.getMaxScaleOnAxis(),
+      closeTo(1.0, 0.01),
+    );
   });
 
   testWidgets('포스터 자체를 눌러도 확대 화면이 닫히지 않는다', (tester) async {
@@ -68,20 +78,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(InteractiveViewer), findsOneWidget);
-    final opacity = tester.widget<AnimatedOpacity>(
-      find.ancestor(of: viewerFinder, matching: find.byType(AnimatedOpacity)),
-    );
-    expect(opacity.opacity, 1.0);
   });
 
   testWidgets('포스터 바깥(여백)을 누르면 확대 화면이 닫힌다', (tester) async {
     await openPosterOverlay(tester);
 
-    final opacityFinder = find.ancestor(
-      of: find.byType(InteractiveViewer),
-      matching: find.byType(AnimatedOpacity),
-    );
-    expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 1.0);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
 
     // 카드 안이지만 포스터가 차지하지 않는 자리(카드는 화면의 90%라
     // 화면 맨 구석은 카드 바깥 배경이라서 전체 상세 화면이 닫혀버림 —
@@ -89,6 +91,7 @@ void main() {
     await tester.tapAt(const Offset(30, 55));
     await tester.pumpAndSettle();
 
-    expect(tester.widget<AnimatedOpacity>(opacityFinder).opacity, 0.0);
+    expect(find.byType(InteractiveViewer), findsNothing);
+    expect(find.byType(NewsDetailOverlay), findsOneWidget);
   });
 }

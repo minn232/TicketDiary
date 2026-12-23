@@ -35,12 +35,13 @@ void main() {
       ),
     );
     await show();
-    expect(find.text('♥'), findsOneWidget);
+    expect(find.byIcon(Icons.favorite), findsOneWidget);
     item.matchFavorites(const [
       ArtistModel(name: 'A', profileImageUrl: ''),
       ArtistModel(name: 'B', profileImageUrl: ''),
     ]);
     await show();
+    expect(find.byIcon(Icons.favorite), findsNothing);
     expect(find.text('찜한 공연'), findsNothing);
     expect(find.text('A'), findsOneWidget);
     expect(find.text('B'), findsOneWidget);

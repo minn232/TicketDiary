@@ -2,13 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ticketdiary/screen/summary_screen.dart';
 import 'package:ticketdiary/widgets/summary_calendar.dart';
+import 'support/fake_api.dart';
 
 void main() {
   testWidgets('calendar selection survives switching through report periods', (
     tester,
   ) async {
+    mockStorage();
+    installApi(sessionResponse);
+    final navigatorKey = initNavigation();
     await tester.pumpWidget(
-      MaterialApp(home: SummaryScreen(loader: (_) async => {})),
+      MaterialApp(
+        navigatorKey: navigatorKey,
+        home: SummaryScreen(loader: (_) async => {}),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.byType(SummaryCalendar), findsOneWidget);
