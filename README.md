@@ -9,6 +9,8 @@
 공연을 기다리는 설렘부터 공연이 끝난 뒤의 여운까지.<br>
 나의 공연 티켓과 기억을 한 권의 다이어리에 모으는 Android · iOS 앱입니다.
 
+**1.0.0 출시 준비 중** · 실기기 최종 검증 및 스토어 제출 전
+
 <p>
   <img src="https://img.shields.io/badge/Flutter-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter">
   <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
@@ -225,7 +227,7 @@ flutter build ipa --release \
 | :--- | :--- |
 | [앱 개발 안내](Prontend/README.md) | Flutter 실행, 화면 구조, 로그인, 플랫폼별 푸시 설정 |
 | [백엔드 안내](backend/README.md) | API, 환경변수, DB, 배치, 테스트 |
-| [Apple 로그인 연동](backend/APPLE_LOGIN.md) | 서버 연동과 배포 확인 항목 |
+| [Apple 로그인 연동](Prontend/README.md#apple-로그인-ios) | iOS 로그인 흐름과 배포 준비 |
 | [AdMob 설정](Prontend/ADS_SETUP.md) | 테스트·운영 광고 전환과 설정 도구 |
 | [app-ads.txt 게시](Prontend/APP_ADS_PUBLISH.md) | 도메인 루트에 파일을 제공하는 방법 |
 | [출시용 서명](Prontend/RELEASE_SIGNING.md) | Android·iOS 서명, 식별자, 빌드 검증 기록 |

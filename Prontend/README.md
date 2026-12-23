@@ -112,4 +112,4 @@ iOS에 네이티브 Apple 로그인 버튼과 서버 인증 연결을 추가했�
 Android의 로그인 선택지는 게스트·카카오를 유지합니다.
 
 서버의 Apple 키 설정, DB 마이그레이션, Apple Developer capability 활성화가 먼저 필요합니다.
-배포 순서와 실기기 검증 항목은 [Apple 로그인 배포 안내](../backend/APPLE_LOGIN.md)를 참고하세요.
+새 Bundle ID에 맞춘 콘솔·서버 설정과 실기기 검증 항목은 [출시용 서명 안내](RELEASE_SIGNING.md#ios-식별자-통일-후-콘솔-작업)를 참고하세요.
